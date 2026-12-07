@@ -60,6 +60,7 @@ public class Material {
 	private boolean overrideBaseColor;
 	private boolean unlit;
 	private boolean voidShader;
+	private boolean skyShader;
 	private float voidStarDensity = 1;
 	@JsonAdapter(ColorUtils.LinearAdapter.class)
 	public float brightness = 1;
@@ -218,6 +219,7 @@ public class Material {
 		struct.flowMap.set(getTextureLayer(flowMap));
 		struct.shadowAlphaMap.set(getTextureLayer(shadowAlphaMap));
 		struct.flags.set(
+			(skyShader ? 1 : 0) << 4 |
 			(voidShader ? 1 : 0) << 3 |
 			(overrideBaseColor ? 1 : 0) << 2 |
 			(unlit ? 1 : 0) << 1 |

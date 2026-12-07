@@ -12,7 +12,7 @@ struct Material {
     int ambientOcclusionMap;
     int flowMap;
     int shadowAlphaMap;
-    int flags; // voidShader << 3 | overrideBaseColor << 2 | unlit << 1 | hasTransparency
+    int flags; // skyShader << 4 | voidShader << 3 | overrideBaseColor << 2 | unlit << 1 | hasTransparency
     float subsurface;
     float brightness;
     float displacementScale;
@@ -29,6 +29,10 @@ layout(std140) uniform UBOMaterials {
 } uboMaterials;
 
 #include MATERIAL_GETTER
+
+bool getMaterialIsSkyShader(const Material material) {
+    return (material.flags >> 4 & 1) == 1;
+}
 
 bool getMaterialIsVoidShader(const Material material) {
     return (material.flags >> 3 & 1) == 1;

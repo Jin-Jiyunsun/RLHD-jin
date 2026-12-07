@@ -74,6 +74,10 @@
         "type": "boolean",
         "description": "Replace the surface with a starry void shader."
       },
+      "skyShader": {
+        "type": "boolean",
+        "description": "Replace the surface with the flat sky color, skipping all lighting and fog. Matches the sky exactly wherever the daylight cycle's sky isn't active, such as underground. Pair with `castShadows: false` in model overrides."
+      },
       "voidStarDensity": {
         "type": "number",
         "minimum": 0,

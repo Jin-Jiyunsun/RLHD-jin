@@ -127,6 +127,18 @@ void main() {
     Material material3 = identicalMaterials ? material1 :
         getMaterial(fMaterialData[2] >> MATERIAL_INDEX_SHIFT & MATERIAL_INDEX_MASK);
 
+    #if !WATER_PASS
+    // Faces which should blend seamlessly into the flat sky color. Exit early to keep these as cheap as possible.
+    // This matches sky_frag.glsl exactly when the daylight cycle's sky isn't active, e.g. in underground areas.
+    if (getMaterialIsSkyShader(material1)) {
+        vec3 skyColor = linearToSrgb(uboGlobal.fogColor);
+        skyColor = applyColorAdjustments(skyColor);
+        skyColor = applyOutputCorrection(skyColor);
+        FragColor = vec4(skyColor, 1);
+        return;
+    }
+    #endif
+
     // Water data
     int waterDepth1 = fTerrainData[0] >> 11 & 0xFFF;
     int waterDepth2 = fTerrainData[1] >> 11 & 0xFFF;

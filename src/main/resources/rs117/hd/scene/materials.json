@@ -6,6 +6,12 @@
     "brightness": 1.25
   },
   {
+    "name": "SKY",
+    "parent": "NONE",
+    "unlit": true,
+    "skyShader": true
+  },
+  {
     "name": "TRANSPARENT",
     "hasTransparency": true
   },
