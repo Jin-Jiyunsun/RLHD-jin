@@ -24,11 +24,11 @@ import net.runelite.client.ui.DrawManager;
 import org.lwjgl.opengl.*;
 import rs117.hd.HdPlugin;
 import rs117.hd.HdPluginConfig;
-import rs117.hd.api.HdApi;
 import rs117.hd.config.ColorFilter;
 import rs117.hd.config.DynamicLights;
 import rs117.hd.model.ModelHasher;
 import rs117.hd.model.ModelOffsets;
+import rs117.hd.model.PluginModelRegistry;
 import rs117.hd.opengl.compute.ComputeMode;
 import rs117.hd.opengl.compute.OpenCLManager;
 import rs117.hd.opengl.shader.ModelPassthroughComputeProgram;
@@ -119,7 +119,7 @@ public class LegacyRenderer implements Renderer {
 	private ModelOverrideManager modelOverrideManager;
 
 	@Inject
-	private HdApi hdApi;
+	private PluginModelRegistry pluginModels;
 
 	@Inject
 	private LegacySceneUploader sceneUploader;
@@ -1664,7 +1664,7 @@ public class LegacyRenderer implements Renderer {
 		} else {
 			int uuid = ModelHash.generateUuid(client, hash, renderable);
 			// A plugin may have assigned this model an object ID through the API, to use its model override
-			int objectId = hdApi.getObjectId(model);
+			int objectId = pluginModels.getObjectId(model);
 			if (objectId != -1)
 				uuid = ModelHash.packUuid(ModelHash.TYPE_GAME_OBJECT, objectId);
 			if (renderable instanceof DynamicObject) {

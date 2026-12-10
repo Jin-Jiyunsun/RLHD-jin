@@ -1,8 +1,12 @@
 package rs117.hd.api;
 
-import com.google.common.collect.MapMaker;
-import java.lang.ref.WeakReference;
+import com.google.common.collect.HashMultimap;
+import com.google.common.collect.SetMultimap;
+import java.util.Arrays;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import javax.annotation.Nullable;
 import javax.inject.Inject;
 import javax.inject.Singleton;
@@ -12,198 +16,300 @@ import net.runelite.api.Model;
 import net.runelite.client.eventbus.EventBus;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.PluginMessage;
+import rs117.hd.model.PluginModelRegistry;
 
 /**
- * Lets other plugins send commands to 117 HD through RuneLite's {@link PluginMessage}:
- * - namespace: "117hd:v1.0:<sender-id>"
- * - name: "command:<command>[:<message-id>]"
- * - data: the command's parameters
- * When a message ID is given, the outcome is sent back to "117hd:v1.0:117hd:<sender-id>"
- * as "result:<command>:<message-id>". Errors are always sent back, as "error:<command>[:<message-id>]"
- * with a "message" entry.
+ * Lets other plugins talk to 117 HD through {@link PluginMessage}s on RuneLite's {@link EventBus}:
+ * - namespace: "117hd:v1.0:<sender-id>[:<target-id>]", where a missing target means 117 HD, and "*" everyone
+ * - name: "<type>:<name>[:<message-id>]"
+ * - data: the message's parameters
+ * Plugins can message each other in the same format, with their own IDs as targets. Those messages reach their
+ * targets directly on the {@link EventBus}, and 117 HD ignores them.
+ * <p>
+ * Replies are sent to "117hd:v1.0:117hd:<sender-id>". A command which returns a value is answered with
+ * "result:<command>[:<message-id>]", before the message's post returns for synchronous commands, or once the value is
+ * ready for asynchronous ones, which therefore require a message ID. Failures are always answered, as
+ * "error:<error>[:<message-id>]" with a "message" entry, since the {@link EventBus} swallows exceptions.
+ * Messages sent to everyone are never answered with errors.
+ * <p>
+ * Events: "startup" and "shutdown" are sent to everyone. Other events are sent to plugins which subscribed with
+ * "subscribe:<event>", until they send "unsubscribe:<event>" or "command:reset". Subscribing twice has no effect.
+ * Events other plugins send to 117 HD are posted on the {@link EventBus} as {@link HdEvent}s.
  * <p>
  * Commands:
- * - ping: no parameters. Lets a plugin check whether this version of 117 HD supports the API.
- * - setObjectId: "models" is a {@link Model}[], "objectId" is the object ID whose model override
- *   they should be drawn with, or -1 to clear it. Meant for models drawn through a RuneLiteObject,
- *   which carries no object ID of its own. The optional "uvModel" is the same model at rest, with the
- *   same vertices and faces. Generated UVs are then taken from it, so textures stay in place on posed models.
- *   Models lit through RuneLite's API carry no vertex normals, so smooth ones are worked out for them here, once.
+ * - ping: no parameters. Synchronous, answered with an empty result. Lets a plugin check that 117 HD is running with
+ *   this version of the API.
+ * - setObjectId: "models" is a {@link Model}[], "objectId" the object ID whose model override they should be drawn
+ *   with, or -1 to clear the sender's own assignments. The optional "uvModel" is the same model at rest, with the
+ *   same vertices and faces, to generate UVs from. Synchronous, no result. See {@link PluginModelRegistry}.
+ * - reset: clears everything the sender has set up: its subscriptions and the models it assigned object IDs.
+ *   Synchronous, no result.
  */
 @Slf4j
 @Singleton
 public class HdApi {
-	private static final String NAMESPACE = "117hd:v1.0";
-	private static final String SELF = "117hd";
+	static final String NAMESPACE = "117hd:v1.0";
+	static final String SELF = "117hd";
+	static final String EVERYONE = "*";
+
+	public enum Type {
+		subscribe,
+		unsubscribe,
+		event,
+		command,
+		result,
+		error,
+	}
+
+	public enum Event {
+		startup,
+		shutdown,
+	}
 
 	@RequiredArgsConstructor
-	private static final class ObjectModel {
-		final int objectId;
-		// Weak, since the UV model is usually also a key in the map
-		@Nullable
-		final WeakReference<Model> uvModel;
-		// Smooth vertex normals { x, y, z } for a model without its own
-		@Nullable
-		final int[][] normals;
+	public enum Command {
+		ping(false, true),
+		setObjectId(false, false),
+		reset(false, false),
+		;
+
+		public final boolean isAsync;
+		public final boolean expectsResult;
+	}
+
+	public enum Error {
+		protocol,
+		exception,
+	}
+
+	/**
+	 * Posted on the {@link EventBus} whenever an event's subscribers change, so that whatever produces a heavy event
+	 * only does the work while someone is listening.
+	 */
+	@RequiredArgsConstructor
+	public static final class HdSubscriptionChanged {
+		public final Event event;
+		// A copy of the event's subscriber IDs after the change
+		public final Set<String> subscribers;
+	}
+
+	/**
+	 * Posted on the {@link EventBus} when another plugin sends 117 HD an event.
+	 */
+	@RequiredArgsConstructor
+	public static final class HdEvent {
+		public final String senderId;
+		public final Event event;
+		public final Map<String, Object> data;
 	}
 
 	@Inject
 	private EventBus eventBus;
 
-	// Weak identity keys, so models a plugin forgets to clear aren't kept alive. Read from render threads.
-	private final Map<Model, ObjectModel> objectModels = new MapMaker().weakKeys().makeMap();
+	@Inject
+	private PluginModelRegistry pluginModels;
+
+	private final SetMultimap<Event, String> subscribers = HashMultimap.create();
 
 	public void startUp() {
 		eventBus.register(this);
+		send(EVERYONE, Type.event, Event.startup.name(), null, Map.of());
 	}
 
 	public void shutDown() {
+		send(EVERYONE, Type.event, Event.shutdown.name(), null, Map.of());
 		eventBus.unregister(this);
-		objectModels.clear();
+		synchronized (subscribers) {
+			subscribers.clear();
+		}
+		pluginModels.clear();
+	}
+
+	public boolean hasSubscriberFor(Event event) {
+		synchronized (subscribers) {
+			return subscribers.containsKey(event);
+		}
 	}
 
 	/**
-	 * Returns the object ID another plugin assigned to the model, or -1 if none.
+	 * Sends an event to each plugin subscribed to it.
 	 */
-	public int getObjectId(Model model) {
-		if (objectModels.isEmpty())
-			return -1;
-		var entry = objectModels.get(model);
-		return entry == null ? -1 : entry.objectId;
-	}
-
-	/**
-	 * Returns smooth vertex normals { x, y, z } worked out for a model registered without its own, or null.
-	 */
-	@Nullable
-	public int[][] getNormals(Model model) {
-		if (objectModels.isEmpty())
-			return null;
-		var entry = objectModels.get(model);
-		return entry == null ? null : entry.normals;
-	}
-
-	/**
-	 * Returns the model to generate UVs from: the at-rest model another plugin supplied, or else the model itself.
-	 */
-	public Model getUvModel(Model model) {
-		if (objectModels.isEmpty())
-			return model;
-		var entry = objectModels.get(model);
-		Model uvModel = entry == null || entry.uvModel == null ? null : entry.uvModel.get();
-		return uvModel == null ? model : uvModel;
+	public void sendEvent(Event event, Map<String, Object> data) {
+		String[] targets;
+		synchronized (subscribers) {
+			targets = subscribers.get(event).toArray(new String[0]);
+		}
+		for (String target : targets)
+			send(target, Type.event, event.name(), null, data);
 	}
 
 	@Subscribe
 	public void onPluginMessage(PluginMessage message) {
-		// Our own replies carry a target ID, so only "117hd:v1.0:<sender-id>[:117hd]" is for us
-		String[] namespace = message.getNamespace().split(":");
-		if (namespace.length < 3 || namespace.length > 4 || !message.getNamespace().startsWith(NAMESPACE + ":"))
-			return;
-		if (namespace.length == 4 && !namespace[3].equals(SELF))
+		if (!message.getNamespace().startsWith(NAMESPACE + ":"))
 			return;
 
-		String sender = namespace[2];
+		String[] namespace = message.getNamespace().substring(NAMESPACE.length() + 1).split(":", -1);
+		String sender = namespace[0];
+		String target = namespace.length > 1 ? namespace[1] : SELF;
+		if (sender.equals(SELF) || namespace.length > 2 || !target.equals(SELF) && !target.equals(EVERYONE))
+			return; // Our own messages, or meant for someone else
+		boolean toEveryone = target.equals(EVERYONE);
+
 		String[] name = message.getName().split(":", 3);
-		String command = name.length > 1 ? name[1] : "";
+		String typeName = name[0];
+		String messageName = name.length > 1 ? name[1] : "";
 		String messageId = name.length > 2 ? name[2] : null;
-		if (!name[0].equals("command") || command.isEmpty()) {
-			reply(sender, "error", command, messageId, "Expected a name like \"command:<command>[:<message-id>]\"");
+		if (sender.isEmpty()) {
+			// There's no one to reply to
+			if (!toEveryone)
+				fail(EVERYONE, Error.protocol, messageId, "The namespace lacks a sender ID: \"" + NAMESPACE + ":<sender-id>\"");
+			return;
+		}
+		if (messageName.isEmpty()) {
+			if (!toEveryone)
+				fail(sender, Error.protocol, messageId, "Expected a name like \"<type>:<name>[:<message-id>]\"");
 			return;
 		}
 
-		Map<String, Object> data = message.getData();
-		switch (command) {
-			case "ping":
-				break;
-			case "setObjectId": {
-				Object models = data.get("models");
-				Object objectId = data.get("objectId");
-				Object uvModel = data.get("uvModel");
-				if (!(models instanceof Model[]) || !(objectId instanceof Integer) || uvModel != null && !(uvModel instanceof Model)) {
-					reply(
-						sender,
-						"error",
-						command,
-						messageId,
-						"Expected \"models\" to be a Model[], \"objectId\" an Integer and the optional \"uvModel\" a Model"
-					);
+		Type type = parse(Type.class, typeName);
+		if (type == null) {
+			if (!toEveryone)
+				fail(sender, Error.protocol, messageId, "Unknown message type \"" + typeName + "\", expected one of " + Arrays.toString(Type.values()));
+			return;
+		}
+
+		switch (type) {
+			case subscribe:
+			case unsubscribe:
+			case event:
+				Event event = parse(Event.class, messageName);
+				if (event == null) {
+					if (!toEveryone)
+						fail(sender, Error.protocol, messageId, "Unknown event \"" + messageName + "\", expected one of " + Arrays.toString(Event.values()));
 					return;
 				}
-
-				int id = (int) objectId;
-				Model rest = (Model) uvModel;
-				var restRef = rest == null ? null : new WeakReference<>(rest);
-				for (Model model : (Model[]) models) {
-					if (model == null)
-						continue;
-					if (id == -1) {
-						objectModels.remove(model);
-						continue;
-					}
-					// UVs can only be taken from a model with matching vertices and faces
-					boolean matches = rest != null &&
-						rest.getVerticesCount() == model.getVerticesCount() &&
-						rest.getFaceCount() == model.getFaceCount();
-					int[][] normals = model.getVertexNormalsX() == null ? smoothNormals(model) : null;
-					objectModels.put(model, new ObjectModel(id, matches ? restRef : null, normals));
+				if (type == Type.event) {
+					eventBus.post(new HdEvent(sender, event, message.getData()));
+				} else {
+					setSubscribed(sender, event, type == Type.subscribe);
 				}
-				log.debug("API: {} set {} models to object {}", sender, ((Model[]) models).length, id);
 				break;
-			}
+			case command:
+				Command command = parse(Command.class, messageName);
+				if (command == null) {
+					if (!toEveryone)
+						fail(sender, Error.protocol, messageId, "Unknown command \"" + messageName + "\", expected one of " + Arrays.toString(Command.values()));
+					return;
+				}
+				if (isAsync(command) && command.expectsResult && messageId == null) {
+					if (!toEveryone)
+						fail(sender, Error.protocol, null, "The asynchronous command needs a message ID for its result: \"command:" + command + ":<message-id>\"");
+					return;
+				}
+				run(sender, command, messageId, message.getData());
+				break;
 			default:
-				reply(sender, "error", command, messageId, "Unknown command");
-				return;
+				// 117 HD doesn't send commands to other plugins, so expects no results or errors
+				if (!toEveryone)
+					fail(sender, Error.protocol, messageId, "Unexpected message type \"" + typeName + "\"");
+				break;
 		}
+	}
 
-		if (messageId != null)
-			reply(sender, "result", command, messageId, null);
+	private void setSubscribed(String sender, Event event, boolean subscribe) {
+		Set<String> current;
+		synchronized (subscribers) {
+			boolean changed = subscribe ? subscribers.put(event, sender) : subscribers.remove(event, sender);
+			if (!changed)
+				return;
+			current = Set.copyOf(subscribers.get(event));
+		}
+		// Posted outside the lock, since subscribers may call back into the API
+		eventBus.post(new HdSubscriptionChanged(event, current));
 	}
 
 	/**
-	 * Each vertex's normal as the sum of its faces' unit normals, scaled to 2048 like SceneUploader's face normals.
-	 * Faces collapsed to a point add nothing.
+	 * Runs a command and answers once it completes. Arguments which don't fit the command are reported as protocol
+	 * errors, and other exceptions as exceptions.
 	 */
-	private static int[][] smoothNormals(Model model) {
-		final float[] x = model.getVerticesX();
-		final float[] y = model.getVerticesY();
-		final float[] z = model.getVerticesZ();
-		final int[] a = model.getFaceIndices1();
-		final int[] b = model.getFaceIndices2();
-		final int[] c = model.getFaceIndices3();
-		int vertexCount = model.getVerticesCount();
-		float[] sum = new float[vertexCount * 3];
-		for (int f = 0; f < model.getFaceCount(); f++) {
-			float e0x = x[b[f]] - x[a[f]], e0y = y[b[f]] - y[a[f]], e0z = z[b[f]] - z[a[f]];
-			float e1x = x[c[f]] - x[a[f]], e1y = y[c[f]] - y[a[f]], e1z = z[c[f]] - z[a[f]];
-			float nx = e0y * e1z - e0z * e1y;
-			float ny = e0z * e1x - e0x * e1z;
-			float nz = e0x * e1y - e0y * e1x;
-			float length = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
-			if (length == 0)
-				continue;
-			for (int v : new int[] { a[f], b[f], c[f] }) {
-				sum[v * 3] += nx / length;
-				sum[v * 3 + 1] += ny / length;
-				sum[v * 3 + 2] += nz / length;
+	private void run(String sender, Command command, @Nullable String messageId, Map<String, Object> data) {
+		CompletableFuture<Map<String, Object>> result;
+		try {
+			result = execute(sender, command, data);
+		} catch (Exception ex) {
+			result = CompletableFuture.failedFuture(ex);
+		}
+
+		result.whenComplete((value, ex) -> {
+			if (ex instanceof CompletionException && ex.getCause() != null)
+				ex = ex.getCause();
+			if (ex instanceof IllegalArgumentException) {
+				fail(sender, Error.protocol, messageId, command + ": " + ex.getMessage());
+			} else if (ex != null) {
+				log.debug("API command {} from {} failed", command, sender, ex);
+				fail(sender, Error.exception, messageId, command + ": " + ex);
+			} else if (command.expectsResult) {
+				send(sender, Type.result, command.name(), messageId, value == null ? Map.of() : value);
 			}
-		}
-		int[][] normals = new int[3][vertexCount];
-		for (int v = 0; v < vertexCount; v++) {
-			float length = (float) Math.sqrt(sum[v * 3] * sum[v * 3] + sum[v * 3 + 1] * sum[v * 3 + 1] + sum[v * 3 + 2] * sum[v * 3 + 2]);
-			if (length == 0)
-				continue;
-			for (int i = 0; i < 3; i++)
-				normals[i][v] = (int) (sum[v * 3 + i] / length * 2048);
-		}
-		return normals;
+		});
 	}
 
-	private void reply(String target, String type, String command, @Nullable String messageId, @Nullable String error) {
-		String name = type + ":" + command + (messageId == null ? "" : ":" + messageId);
-		Map<String, Object> data = error == null ? Map.of() : Map.of("message", error);
-		if (error != null)
-			log.debug("API error for {}: {}: {}", target, name, error);
-		eventBus.post(new PluginMessage(NAMESPACE + ":" + SELF + ":" + target, name, data));
+	/**
+	 * Whether the command's result may only be ready after its message's post returns.
+	 */
+	boolean isAsync(Command command) {
+		return command.isAsync;
+	}
+
+	/**
+	 * Carries out a command. The result may complete later, on any thread.
+	 */
+	CompletableFuture<Map<String, Object>> execute(String sender, Command command, Map<String, Object> data) {
+		switch (command) {
+			case ping:
+				break;
+			case setObjectId:
+				pluginModels.setObjectId(
+					sender,
+					argument(data, "models", Model[].class, false),
+					argument(data, "objectId", Integer.class, false),
+					argument(data, "uvModel", Model.class, true)
+				);
+				break;
+			case reset:
+				for (Event event : Event.values())
+					setSubscribed(sender, event, false);
+				pluginModels.clear(sender);
+				break;
+		}
+		return CompletableFuture.completedFuture(Map.of());
+	}
+
+	private static <T> T argument(Map<String, Object> data, String key, Class<T> type, boolean optional) {
+		Object value = data.get(key);
+		if (value == null && optional)
+			return null;
+		if (!type.isInstance(value))
+			throw new IllegalArgumentException("Expected \"" + key + "\" to be a " + type.getSimpleName());
+		return type.cast(value);
+	}
+
+	@Nullable
+	private static <T extends Enum<T>> T parse(Class<T> type, String name) {
+		try {
+			return Enum.valueOf(type, name);
+		} catch (IllegalArgumentException ex) {
+			return null;
+		}
+	}
+
+	private void fail(String target, Error error, @Nullable String messageId, String message) {
+		log.debug("API error for {}: {}: {}", target, error, message);
+		send(target, Type.error, error.name(), messageId, Map.of("message", message));
+	}
+
+	private void send(String target, Type type, String name, @Nullable String messageId, Map<String, Object> data) {
+		String fullName = type + ":" + name + (messageId == null ? "" : ":" + messageId);
+		eventBus.post(new PluginMessage(NAMESPACE + ":" + SELF + ":" + target, fullName, data));
 	}
 }
