@@ -31,6 +31,8 @@ import rs117.hd.model.PluginModelRegistry;
  * ready for asynchronous ones, which therefore require a message ID. Failures are always answered, as
  * "error:<error>[:<message-id>]" with a "message" entry, since the {@link EventBus} swallows exceptions.
  * Messages sent to everyone are never answered with errors.
+ * Messages are handled on whichever thread posts them, and results of asynchronous commands are sent from whichever
+ * thread completes them.
  * <p>
  * Events: "startup" and "shutdown" are sent to everyone. Other events are sent to plugins which subscribed with
  * "subscribe:<event>", until they send "unsubscribe:<event>" or "command:reset". Subscribing twice has no effect.
@@ -84,7 +86,7 @@ public class HdApi {
 
 	/**
 	 * Posted on the {@link EventBus} whenever an event's subscribers change, so that whatever produces a heavy event
-	 * only does the work while someone is listening.
+	 * only does the work while someone is listening. Posted on the thread which made the change, in order.
 	 */
 	@RequiredArgsConstructor
 	public static final class HdSubscriptionChanged {
@@ -94,7 +96,7 @@ public class HdApi {
 	}
 
 	/**
-	 * Posted on the {@link EventBus} when another plugin sends 117 HD an event.
+	 * Posted on the {@link EventBus} when another plugin sends 117 HD an event, on the sender's thread.
 	 */
 	@RequiredArgsConstructor
 	public static final class HdEvent {
@@ -112,6 +114,8 @@ public class HdApi {
 	private final SetMultimap<Event, String> subscribers = HashMultimap.create();
 
 	public void startUp() {
+		// A message handled on another thread during the last shutdown may have left state behind
+		clear();
 		eventBus.register(this);
 		send(EVERYONE, Type.event, Event.startup.name(), null, Map.of());
 	}
@@ -119,6 +123,10 @@ public class HdApi {
 	public void shutDown() {
 		send(EVERYONE, Type.event, Event.shutdown.name(), null, Map.of());
 		eventBus.unregister(this);
+		clear();
+	}
+
+	private void clear() {
 		synchronized (subscribers) {
 			subscribers.clear();
 		}
@@ -217,15 +225,13 @@ public class HdApi {
 	}
 
 	private void setSubscribed(String sender, Event event, boolean subscribe) {
-		Set<String> current;
+		// Posted while holding the lock, so that changes made on different threads are seen in the order they happened.
+		// Handlers may call back into the API on the same thread, but mustn't wait on other threads which might.
 		synchronized (subscribers) {
 			boolean changed = subscribe ? subscribers.put(event, sender) : subscribers.remove(event, sender);
-			if (!changed)
-				return;
-			current = Set.copyOf(subscribers.get(event));
+			if (changed)
+				eventBus.post(new HdSubscriptionChanged(event, Set.copyOf(subscribers.get(event))));
 		}
-		// Posted outside the lock, since subscribers may call back into the API
-		eventBus.post(new HdSubscriptionChanged(event, current));
 	}
 
 	/**

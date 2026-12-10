@@ -4,7 +4,6 @@ import com.google.inject.Guice;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Array;
 import java.lang.reflect.Proxy;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -35,7 +34,7 @@ public class HdApiTest {
 	 * completes it, and pingIsAsync makes ping count as asynchronous.
 	 */
 	public static class TestHdApi extends HdApi {
-		final List<CompletableFuture<Map<String, Object>>> pending = new ArrayList<>();
+		final List<CompletableFuture<Map<String, Object>>> pending = new CopyOnWriteArrayList<>();
 		boolean pingIsAsync;
 
 		@Override
@@ -506,7 +505,7 @@ public class HdApiTest {
 	/**
 	 * A model whose methods return zero, false or null, made without Mockito.
 	 */
-	private static Model plainModel() {
+	static Model plainModel() {
 		return (Model) Proxy.newProxyInstance(Model.class.getClassLoader(), new Class<?>[] { Model.class }, (proxy, method, args) -> {
 			switch (method.getName()) {
 				case "equals":
@@ -523,6 +522,20 @@ public class HdApiTest {
 				return Array.get(Array.newInstance(type, 1), 0);
 			return null;
 		});
+	}
+
+	@Test
+	public void stateLeftByAMessageHandledDuringShutdownIsClearedOnStart() {
+		Model a = model();
+		api.shutDown();
+		// As if another thread was still handling these when 117 HD shut down
+		api.onPluginMessage(new PluginMessage(from("a"), "subscribe:startup", Map.of()));
+		api.onPluginMessage(new PluginMessage(from("a"), "command:setObjectId", Map.of("models", new Model[] { a }, "objectId", 1)));
+		assertTrue(api.hasSubscriberFor(HdApi.Event.startup));
+
+		api.startUp();
+		assertFalse(api.hasSubscriberFor(HdApi.Event.startup));
+		assertEquals(-1, registry.getObjectId(a));
 	}
 
 	@Test
