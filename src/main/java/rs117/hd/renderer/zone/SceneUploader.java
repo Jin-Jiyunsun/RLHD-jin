@@ -30,6 +30,7 @@ import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.*;
 import net.runelite.client.callback.RenderCallbackManager;
 import rs117.hd.HdPlugin;
+import rs117.hd.api.HdApi;
 import rs117.hd.scene.GamevalManager;
 import rs117.hd.scene.MaterialManager;
 import rs117.hd.scene.ModelOverrideManager;
@@ -108,6 +109,9 @@ public class SceneUploader implements AutoCloseable {
 
 	@Inject
 	private ProceduralGenerator proceduralGenerator;
+
+	@Inject
+	private HdApi hdApi;
 
 	@FunctionalInterface
 	public interface OnBeforeProcessTileFunc {
@@ -2242,9 +2246,11 @@ public class SceneUploader implements AutoCloseable {
 		final int[] color2s = model.getFaceColors2();
 		final int[] color3s = model.getFaceColors3();
 
-		final int[] xVertexNormals = model.getVertexNormalsX();
-		final int[] yVertexNormals = model.getVertexNormalsY();
-		final int[] zVertexNormals = model.getVertexNormalsZ();
+		// Models a plugin registered through the API may come without normals, with smooth ones worked out instead
+		final int[][] apiNormals = model.getVertexNormalsX() == null ? hdApi.getNormals(model) : null;
+		final int[] xVertexNormals = apiNormals != null ? apiNormals[0] : model.getVertexNormalsX();
+		final int[] yVertexNormals = apiNormals != null ? apiNormals[1] : model.getVertexNormalsY();
+		final int[] zVertexNormals = apiNormals != null ? apiNormals[2] : model.getVertexNormalsZ();
 
 		final byte[] transparencies = model.getFaceTransparencies();
 		final short[] faceTextures = model.getFaceTextures();
@@ -2252,13 +2258,14 @@ public class SceneUploader implements AutoCloseable {
 		final byte[] bias = model.getFaceBias();
 		final int[] faceNormals = isShadow ? EMPTY_NORMALS : modelNormals;
 		final boolean customUvs = modelOverride.hasCustomUvs(model);
+		final Model uvModel = hdApi.getUvModel(model);
 
 		final int faceCount = model.getFaceCount();
 		final boolean hasBias = bias != null;
 		final boolean modelHasNormals =
-			model.getVertexNormalsX() != null &&
-			model.getVertexNormalsY() != null &&
-			model.getVertexNormalsZ() != null;
+			xVertexNormals != null &&
+			yVertexNormals != null &&
+			zVertexNormals != null;
 
 		final byte overrideAmount = model.getOverrideAmount();
 		final byte overrideHue = model.getOverrideHue();
@@ -2322,7 +2329,7 @@ public class SceneUploader implements AutoCloseable {
 			} else if (uvType == UvType.VANILLA) {
 				computeFaceUvsInline(faceUVs, model, textureFace, triangleA, triangleB, triangleC, modelProjected);
 			} else if (uvType != UvType.GEOMETRY) {
-				faceOverride.fillUvsForFace(faceUVs, model, preOrientation, uvType, face, workingSpace);
+				faceOverride.fillUvsForFace(faceUVs, uvModel, preOrientation, uvType, face, workingSpace);
 			} else {
 				faceUVs = GEOMETRY_UVS;
 			}

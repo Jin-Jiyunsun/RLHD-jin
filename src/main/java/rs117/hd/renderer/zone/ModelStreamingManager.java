@@ -15,6 +15,7 @@ import net.runelite.client.eventbus.EventBus;
 import net.runelite.client.eventbus.Subscribe;
 import rs117.hd.HdPlugin;
 import rs117.hd.HdPluginConfig;
+import rs117.hd.api.HdApi;
 import rs117.hd.config.ShadowMode;
 import rs117.hd.overlays.FrameTimer;
 import rs117.hd.overlays.Timer;
@@ -73,6 +74,9 @@ public class ModelStreamingManager {
 
 	@Inject
 	private ZoneRenderer renderer;
+
+	@Inject
+	private HdApi hdApi;
 
 	private final ArrayList<AsyncCachedModel> pending = new ArrayList<>();
 	private final StreamingContext[] streamingContexts = new StreamingContext[RL_RENDER_THREADS + 1];
@@ -207,7 +211,13 @@ public class ModelStreamingManager {
 			if (squaredDistance > detailDrawDistanceTiles * detailDrawDistanceTiles && modelOverrideManager.allowDetailCulling(uuid))
 				return;
 		} else {
-			uuid = ModelHash.generateUuid(client, tileObject.getHash(), r);
+			int objectId = hdApi.getObjectId(m);
+			if (objectId != -1) {
+				// A plugin assigned this model an object ID through the API, to use its model override
+				uuid = ModelHash.packUuid(ModelHash.TYPE_GAME_OBJECT, objectId);
+			} else {
+				uuid = ModelHash.generateUuid(client, tileObject.getHash(), r);
+			}
 		}
 
 		// Hide everything outside the current area if area hiding is enabled
@@ -256,7 +266,8 @@ public class ModelStreamingManager {
 
 		final int drawIndex = renderThreadId != -1 ? -1 : ctx.obtainDrawIndex(r instanceof Player ? VAO_PLAYER : VAO_OPAQUE);
 		final boolean isModelPartiallyVisible = sceneManager.isRoot(ctx) && modelClassification == 0;
-		final AsyncCachedModel asyncModelCache = obtainAvailableAsyncCachedModel(m);
+		// The async copy loses the link to a UV model supplied through the API, so upload those directly
+		final AsyncCachedModel asyncModelCache = hdApi.getUvModel(m) != m ? null : obtainAvailableAsyncCachedModel(m);
 		if (asyncModelCache != null) {
 			// Fast path, buffer the model into the job queue to unblock rl internals
 			asyncModelCache.queue(

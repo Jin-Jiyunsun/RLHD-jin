@@ -75,6 +75,7 @@ import org.lwjgl.Version;
 import org.lwjgl.opengl.*;
 import org.lwjgl.system.Callback;
 import org.lwjgl.system.Configuration;
+import rs117.hd.api.HdApi;
 import rs117.hd.config.ColorFilter;
 import rs117.hd.config.DefaultBoolean;
 import rs117.hd.config.DefaultSkyColor;
@@ -297,6 +298,9 @@ public class HdPlugin extends Plugin {
 
 	@Inject
 	private FishingSpotReplacer fishingSpotReplacer;
+
+	@Inject
+	private HdApi hdApi;
 
 	@Inject
 	private NpcDisplacementCache npcDisplacementCache;
@@ -760,6 +764,7 @@ public class HdPlugin extends Plugin {
 				skyManager.startUp();
 				environmentManager.startUp();
 				fishingSpotReplacer.startUp();
+				hdApi.startUp();
 				gammaCalibrationOverlay.initialize();
 				npcDisplacementCache.initialize();
 
@@ -828,6 +833,7 @@ public class HdPlugin extends Plugin {
 			environmentManager.shutDown();
 			skyManager.shutDown();
 			fishingSpotReplacer.shutDown();
+			hdApi.shutDown();
 			areaManager.shutDown();
 			gamevalManager.shutDown();
 			gammaCalibrationOverlay.destroy();
