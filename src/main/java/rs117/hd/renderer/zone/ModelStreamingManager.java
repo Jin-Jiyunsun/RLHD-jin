@@ -36,6 +36,7 @@ import static rs117.hd.renderer.zone.WorldViewContext.VAO_ALPHA;
 import static rs117.hd.renderer.zone.WorldViewContext.VAO_OPAQUE;
 import static rs117.hd.renderer.zone.WorldViewContext.VAO_PLAYER;
 import static rs117.hd.renderer.zone.WorldViewContext.VAO_SHADOW;
+import static rs117.hd.renderer.zone.WorldViewContext.VAO_SHADOW_ALPHA;
 import static rs117.hd.utils.MathUtils.*;
 
 @Slf4j
@@ -401,7 +402,10 @@ public class ModelStreamingManager {
 				plugin.configShadowMode != ShadowMode.OFF &&
 				(!sceneManager.isRoot(ctx) || zone != null && zone.inShadowFrustum)
 			) {
-				final DynamicModelVAO.View shadowView = ctx.beginDraw(VAO_SHADOW, culledFaces.length);
+				// In detailed mode, transparent faces get their own buffer, to cast shadows with texture detail
+				final int alphaShadowFaces = plugin.configShadowMode == ShadowMode.DETAILED ? sceneUploader.tempModelCulledAlphaFaces : 0;
+				final DynamicModelVAO.View shadowView = ctx.beginDraw(VAO_SHADOW, culledFaces.length - alphaShadowFaces);
+				final DynamicModelVAO.View alphaShadowView = alphaShadowFaces > 0 ? ctx.beginDraw(VAO_SHADOW_ALPHA, alphaShadowFaces) : shadowView;
 				sceneUploader.uploadTempModel(
 					culledFaces,
 					m,
@@ -410,8 +414,10 @@ public class ModelStreamingManager {
 					orient,
 					true,
 					shadowView,
-					shadowView
+					alphaShadowView
 				);
+				if (alphaShadowView != shadowView)
+					alphaShadowView.end();
 				shadowView.end();
 			}
 

@@ -140,6 +140,7 @@ public class SceneUploader implements AutoCloseable {
 	private int[] modelVertices;
 	private float[] modelProjected;
 	public int tempModelAlphaFaces = 0;
+	public int tempModelCulledAlphaFaces = 0;
 
 	private final PooledObjectArray<ModelOverride> faceOverrides = new PooledObjectArray<>();
 	private final PooledObjectArray<Material> faceMaterials = new PooledObjectArray<>();
@@ -2085,6 +2086,7 @@ public class SceneUploader implements AutoCloseable {
 		this.faceUVTypes.ensureCapacity(triangleCount);
 
 		tempModelAlphaFaces = 0;
+		tempModelCulledAlphaFaces = 0;
 		for (char f = 0; f < triangleCount; f++) {
 			if (color3s[f] == -2)
 				continue;
@@ -2169,6 +2171,8 @@ public class SceneUploader implements AutoCloseable {
 			if (isModelPartiallyVisible && !allVertsVisible && !visibility[offsetA] && !visibility[offsetB] && !visibility[offsetC]) {
 				// TODO: If a triangle is large enough to encompass the entire screen, this will need an additional plane test
 				culledFaces.put(f);
+				if (material.hasTransparency || transparency != 0)
+					tempModelCulledAlphaFaces++;
 				continue;
 			}
 
@@ -2195,6 +2199,8 @@ public class SceneUploader implements AutoCloseable {
 					continue;
 
 				culledFaces.put(f);
+				if (material.hasTransparency || transparency != 0)
+					tempModelCulledAlphaFaces++;
 				continue;
 			}
 
