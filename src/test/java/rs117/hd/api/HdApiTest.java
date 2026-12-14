@@ -447,6 +447,59 @@ public class HdApiTest {
 	}
 
 	@Test
+	public void setUnlitMarksAndClears() {
+		Model a = model();
+		Model b = model();
+		post(from("a"), "command:setUnlit", Map.of("models", new Model[] { a, b, null }, "unlit", true));
+		assertTrue(inbox.messages.isEmpty());
+		assertTrue(registry.isUnlit(a));
+		assertTrue(registry.isUnlit(b));
+		assertFalse(registry.isUnlit(model()));
+		assertEquals(-1, registry.getObjectId(a));
+		assertSame(a, registry.getUvModel(a));
+		assertNull(registry.getNormals(a));
+
+		post(from("b"), "command:setUnlit", Map.of("models", new Model[] { a }, "unlit", false));
+		assertTrue("Only the sender's own can be cleared", registry.isUnlit(a));
+		post(from("a"), "command:setUnlit", Map.of("models", new Model[] { a }, "unlit", false));
+		assertFalse(registry.isUnlit(a));
+		assertTrue(registry.isUnlit(b));
+		post(from("a"), "command:reset");
+		assertFalse(registry.isUnlit(b));
+	}
+
+	@Test
+	public void setUnlitAndSetObjectIdReplaceEachOther() {
+		Model a = model();
+		post(from("a"), "command:setObjectId", Map.of("models", new Model[] { a }, "objectId", 1));
+		assertFalse(registry.isUnlit(a));
+		post(from("a"), "command:setUnlit", Map.of("models", new Model[] { a }, "unlit", true));
+		assertTrue(registry.isUnlit(a));
+		assertEquals(-1, registry.getObjectId(a));
+		post(from("a"), "command:setObjectId", Map.of("models", new Model[] { a }, "objectId", 2));
+		assertFalse(registry.isUnlit(a));
+		assertEquals(2, registry.getObjectId(a));
+	}
+
+	@Test
+	public void setUnlitRejectsBadArguments() {
+		List<Map<String, Object>> cases = List.of(
+			Map.of(),
+			Map.of("models", new Model[0]),
+			Map.of("unlit", true),
+			Map.of("models", model(), "unlit", true),
+			Map.of("models", new Model[0], "unlit", "true")
+		);
+		for (var data : cases) {
+			inbox.messages.clear();
+			post(from("a"), "command:setUnlit:1", data);
+			var reply = inbox.only();
+			assertEquals(data.toString(), "error:protocol:1", reply.getName());
+			assertTrue(((String) reply.getData().get("message")).startsWith("setUnlit: "));
+		}
+	}
+
+	@Test
 	public void uvModelIsOnlyUsedWhenItMatches() {
 		Model posed = model();
 		Model rest = model();

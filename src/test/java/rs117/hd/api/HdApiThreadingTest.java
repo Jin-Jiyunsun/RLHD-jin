@@ -275,8 +275,10 @@ public class HdApiThreadingTest {
 		runConcurrently(thread -> {
 			if (thread < models.length) {
 				// Writers: each sender assigns and clears its own models, and ends with them assigned
-				for (int i = 0; i < 300; i++)
+				for (int i = 0; i < 300; i++) {
 					post("p" + thread, "command:setObjectId", Map.of("models", models[thread], "objectId", i % 2 == 0 ? thread : -1));
+					post("p" + thread, "command:setUnlit", Map.of("models", models[thread], "unlit", i % 3 == 0));
+				}
 				post("p" + thread, "command:setObjectId", Map.of("models", models[thread], "objectId", thread));
 				writers.decrementAndGet();
 			} else {
@@ -286,6 +288,7 @@ public class HdApiThreadingTest {
 						for (Model model : models[t]) {
 							int id = registry.getObjectId(model);
 							assertTrue("Read " + id + " for a model only ever assigned " + t, id == -1 || id == t);
+							registry.isUnlit(model);
 							registry.getUvModel(model);
 							registry.getNormals(model);
 						}

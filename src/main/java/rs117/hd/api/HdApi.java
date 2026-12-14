@@ -46,6 +46,9 @@ import rs117.hd.scene.PluginAtmosphereRegistry;
  * - setObjectId: "models" is a {@link Model}[], "objectId" the object ID whose model override they should be drawn
  *   with, or -1 to clear the sender's own assignments. The optional "uvModel" is the same model at rest, with the
  *   same vertices and faces, to generate UVs from. Synchronous, no result. See {@link PluginModelRegistry}.
+ * - setUnlit: "models" is a {@link Model}[], "unlit" a {@link Boolean}: true to draw them in exactly their own colors,
+ *   without lighting or shadows, or false to clear the sender's own assignments. Replaces any object ID assigned to
+ *   them, and the other way around. Synchronous, no result. See {@link PluginModelRegistry}.
  * - setFog: "depth" is a {@link Number}, the fog depth to raise the area's own to, in the same units as 117 HD's
  *   environments, or -1 to clear the sender's fog. The optional "color" is a {@link Color} to tint the fog with, and
  *   the optional "groundFog" a {@link Number} from 0 to 1, the ground fog opacity to raise the area's own to. Only
@@ -56,7 +59,7 @@ import rs117.hd.scene.PluginAtmosphereRegistry;
  *   light and the ambient light, 1 (the default) leaving it unchanged; both at 1 clears the sender's dimming. Applies
  *   with or without the day-night cycle, after night adaptation, and fades like setFog, over the optional "fade".
  *   When several plugins dim the light, the darkest wins. Synchronous, no result.
- * - reset: clears everything the sender has set up: its subscriptions, the models it assigned object IDs, its fog and
+ * - reset: clears everything the sender has set up: its subscriptions, the models it assigned object IDs or made unlit, its fog and
  *   its dimming.
  *   Synchronous, no result.
  */
@@ -85,6 +88,7 @@ public class HdApi {
 	public enum Command {
 		ping(false, true),
 		setObjectId(false, false),
+		setUnlit(false, false),
 		setFog(false, false),
 		setLight(false, false),
 		reset(false, false),
@@ -299,6 +303,13 @@ public class HdApi {
 					argument(data, "models", Model[].class, false),
 					argument(data, "objectId", Integer.class, false),
 					argument(data, "uvModel", Model.class, true)
+				);
+				break;
+			case setUnlit:
+				pluginModels.setUnlit(
+					sender,
+					argument(data, "models", Model[].class, false),
+					argument(data, "unlit", Boolean.class, false)
 				);
 				break;
 			case setFog: {

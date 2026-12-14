@@ -235,7 +235,9 @@ public class ModelStreamingManager {
 		}
 
 		ctx.sceneContext.localToWorld(x, z, tileObject.getPlane(), streamingContext.worldPos);
-		ModelOverride modelOverride = modelOverrideManager.getOverride(uuid, streamingContext.worldPos);
+		ModelOverride modelOverride = pluginModels.isUnlit(m) ?
+			ModelOverride.PLUGIN_UNLIT :
+			modelOverrideManager.getOverride(uuid, streamingContext.worldPos);
 		if (modelOverride.hide)
 			return;
 

@@ -1676,7 +1676,9 @@ public class LegacyRenderer implements Renderer {
 				}
 			}
 			int[] worldPos = sceneContext.localToWorld(x, z, plane);
-			ModelOverride modelOverride = modelOverrideManager.getOverride(uuid, worldPos);
+			ModelOverride modelOverride = pluginModels.isUnlit(model) ?
+				ModelOverride.PLUGIN_UNLIT :
+				modelOverrideManager.getOverride(uuid, worldPos);
 			if (modelOverride.hide)
 				return;
 

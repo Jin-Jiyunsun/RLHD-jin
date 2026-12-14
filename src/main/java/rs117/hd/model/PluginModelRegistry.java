@@ -9,7 +9,7 @@ import lombok.RequiredArgsConstructor;
 import net.runelite.api.Model;
 
 /**
- * Models which other plugins asked, through the API, to be drawn with an object's model override.
+ * Models which other plugins asked, through the API, to be drawn with an object's model override, or unlit.
  * Meant for models drawn through a RuneLiteObject, which carries no object ID of its own.
  * Read from render threads. Keys are weak identity keys, so models a plugin forgets to clear aren't kept alive.
  */
@@ -19,6 +19,7 @@ public class PluginModelRegistry {
 	private static final class Entry {
 		final String owner;
 		final int objectId;
+		final boolean unlit;
 		// Weak, since the UV model is usually also a key in the map
 		@Nullable
 		final WeakReference<Model> uvModel;
@@ -37,6 +38,16 @@ public class PluginModelRegistry {
 			return -1;
 		var entry = entries.get(model);
 		return entry == null ? -1 : entry.objectId;
+	}
+
+	/**
+	 * Returns whether a plugin asked for the model to be drawn in its own colors, without lighting or shadows.
+	 */
+	public boolean isUnlit(Model model) {
+		if (entries.isEmpty())
+			return false;
+		var entry = entries.get(model);
+		return entry != null && entry.unlit;
 	}
 
 	/**
@@ -73,9 +84,7 @@ public class PluginModelRegistry {
 				continue;
 
 			if (objectId == -1) {
-				var entry = entries.get(model);
-				if (entry != null && entry.owner.equals(owner))
-					entries.remove(model, entry);
+				remove(owner, model);
 				continue;
 			}
 
@@ -85,8 +94,30 @@ public class PluginModelRegistry {
 				uvModel.getFaceCount() == model.getFaceCount();
 			// Models lit through RuneLite's API carry no vertex normals
 			int[][] normals = model.getVertexNormalsX() == null ? smoothNormals(model) : null;
-			entries.put(model, new Entry(owner, objectId, matches ? uvModelRef : null, normals));
+			entries.put(model, new Entry(owner, objectId, false, matches ? uvModelRef : null, normals));
 		}
+	}
+
+	/**
+	 * Makes the models unlit on behalf of an owner, replacing any earlier assignment, or clears the owner's own
+	 * assignments.
+	 */
+	public void setUnlit(String owner, Model[] models, boolean unlit) {
+		for (Model model : models) {
+			if (model == null)
+				continue;
+			if (unlit) {
+				entries.put(model, new Entry(owner, -1, true, null, null));
+			} else {
+				remove(owner, model);
+			}
+		}
+	}
+
+	private void remove(String owner, Model model) {
+		var entry = entries.get(model);
+		if (entry != null && entry.owner.equals(owner))
+			entries.remove(model, entry);
 	}
 
 	/**

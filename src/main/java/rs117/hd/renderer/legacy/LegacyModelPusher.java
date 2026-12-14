@@ -515,6 +515,10 @@ public class LegacyModelPusher {
 			// Let the shader know vanilla shading reversal should be skipped for this face
 			packedAlphaPriorityFlags |= 1 << 20;
 		} else {
+			// Models made unlit through the API keep exactly their own colors
+			if (modelOverride == ModelOverride.PLUGIN_UNLIT)
+				packedAlphaPriorityFlags |= 1 << 20;
+
 			final int overrideAmount = model.getOverrideAmount() & 0xFF;
 			if (overrideAmount > 0) {
 				// HSL override is not applied to flat shade faces or to textured faces
