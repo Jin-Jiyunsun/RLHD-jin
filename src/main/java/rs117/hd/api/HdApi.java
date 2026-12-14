@@ -2,6 +2,7 @@ package rs117.hd.api;
 
 import com.google.common.collect.HashMultimap;
 import com.google.common.collect.SetMultimap;
+import java.awt.Color;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.Set;
@@ -17,6 +18,7 @@ import net.runelite.client.eventbus.EventBus;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.PluginMessage;
 import rs117.hd.model.PluginModelRegistry;
+import rs117.hd.scene.PluginAtmosphereRegistry;
 
 /**
  * Lets other plugins talk to 117 HD through {@link PluginMessage}s on RuneLite's {@link EventBus}:
@@ -44,7 +46,18 @@ import rs117.hd.model.PluginModelRegistry;
  * - setObjectId: "models" is a {@link Model}[], "objectId" the object ID whose model override they should be drawn
  *   with, or -1 to clear the sender's own assignments. The optional "uvModel" is the same model at rest, with the
  *   same vertices and faces, to generate UVs from. Synchronous, no result. See {@link PluginModelRegistry}.
- * - reset: clears everything the sender has set up: its subscriptions and the models it assigned object IDs.
+ * - setFog: "depth" is a {@link Number}, the fog depth to raise the area's own to, in the same units as 117 HD's
+ *   environments, or -1 to clear the sender's fog. The optional "color" is a {@link Color} to tint the fog with, and
+ *   the optional "groundFog" a {@link Number} from 0 to 1, the ground fog opacity to raise the area's own to. Only
+ *   applies in the Dynamic fog depth mode, and fades in and out like a change of area: over the optional "fade", a
+ *   {@link Number} of seconds from 0 to 60 to fade evenly over, or else the usual length. When several plugins set
+ *   fog, the deepest wins. Synchronous, no result. See {@link PluginAtmosphereRegistry}.
+ * - setLight: the optional "directional" and "ambient" are {@link Number}s from 0 to 1 which dim the sun and moon's
+ *   light and the ambient light, 1 (the default) leaving it unchanged; both at 1 clears the sender's dimming. Applies
+ *   with or without the day-night cycle, after night adaptation, and fades like setFog, over the optional "fade".
+ *   When several plugins dim the light, the darkest wins. Synchronous, no result.
+ * - reset: clears everything the sender has set up: its subscriptions, the models it assigned object IDs, its fog and
+ *   its dimming.
  *   Synchronous, no result.
  */
 @Slf4j
@@ -72,6 +85,8 @@ public class HdApi {
 	public enum Command {
 		ping(false, true),
 		setObjectId(false, false),
+		setFog(false, false),
+		setLight(false, false),
 		reset(false, false),
 		;
 
@@ -111,6 +126,9 @@ public class HdApi {
 	@Inject
 	private PluginModelRegistry pluginModels;
 
+	@Inject
+	private PluginAtmosphereRegistry pluginAtmosphere;
+
 	private final SetMultimap<Event, String> subscribers = HashMultimap.create();
 
 	public void startUp() {
@@ -131,6 +149,7 @@ public class HdApi {
 			subscribers.clear();
 		}
 		pluginModels.clear();
+		pluginAtmosphere.clear();
 	}
 
 	public boolean hasSubscriberFor(Event event) {
@@ -282,10 +301,35 @@ public class HdApi {
 					argument(data, "uvModel", Model.class, true)
 				);
 				break;
+			case setFog: {
+				Number groundFog = argument(data, "groundFog", Number.class, true);
+				Number fade = argument(data, "fade", Number.class, true);
+				pluginAtmosphere.setFog(
+					sender,
+					argument(data, "depth", Number.class, false).floatValue(),
+					argument(data, "color", Color.class, true),
+					groundFog == null ? 0 : groundFog.floatValue(),
+					fade == null ? -1 : fade.floatValue()
+				);
+				break;
+			}
+			case setLight: {
+				Number directional = argument(data, "directional", Number.class, true);
+				Number ambient = argument(data, "ambient", Number.class, true);
+				Number fade = argument(data, "fade", Number.class, true);
+				pluginAtmosphere.setLight(
+					sender,
+					directional == null ? 1 : directional.floatValue(),
+					ambient == null ? 1 : ambient.floatValue(),
+					fade == null ? -1 : fade.floatValue()
+				);
+				break;
+			}
 			case reset:
 				for (Event event : Event.values())
 					setSubscribed(sender, event, false);
 				pluginModels.clear(sender);
+				pluginAtmosphere.clear(sender);
 				break;
 		}
 		return CompletableFuture.completedFuture(Map.of());

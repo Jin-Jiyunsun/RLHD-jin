@@ -87,6 +87,13 @@ public class Environment {
 	public float groundFogStart = -200;
 	public float groundFogEnd = -500;
 	public float groundFogOpacity = 0;
+	// Fog colour another plugin asked for through the API, and how much of it to mix in
+	@Getter
+	private transient float[] pluginFogColor = new float[3];
+	public transient float pluginFogAmount = 0;
+	// How much other plugins dim the directional and ambient light, through the API
+	public transient float pluginDirectionalScale = 1;
+	public transient float pluginAmbientScale = 1;
 	@JsonAdapter(DegreesToRadians.class)
 	public float windAngle = 0.0f;
 	public float windSpeed = 15.0f;
@@ -203,6 +210,7 @@ public class Environment {
 		mix(underglowColor, from.underglowColor, to.underglowColor, t);
 		mix(shadowAngles, from.shadowAngles, to.shadowAngles, t);
 		mix(waterCausticsColor, from.waterCausticsColor, to.waterCausticsColor, t);
+		mix(pluginFogColor, from.pluginFogColor, to.pluginFogColor, t);
 		fogDepth = mix(from.fogDepth, to.fogDepth, t);
 		nightExposure = mix(from.nightExposure, to.nightExposure, t);
 		ambientStrength = mix(from.ambientStrength, to.ambientStrength, t);
@@ -211,6 +219,9 @@ public class Environment {
 		groundFogStart = mix(from.groundFogStart, to.groundFogStart, t);
 		groundFogEnd = mix(from.groundFogEnd, to.groundFogEnd, t);
 		groundFogOpacity = mix(from.groundFogOpacity, to.groundFogOpacity, t);
+		pluginFogAmount = mix(from.pluginFogAmount, to.pluginFogAmount, t);
+		pluginDirectionalScale = mix(from.pluginDirectionalScale, to.pluginDirectionalScale, t);
+		pluginAmbientScale = mix(from.pluginAmbientScale, to.pluginAmbientScale, t);
 		waterCausticsStrength = mix(from.waterCausticsStrength, to.waterCausticsStrength, t);
 		windAngle = mix(from.windAngle, to.windAngle, t);
 		windSpeed = mix(from.windSpeed, to.windSpeed, t);

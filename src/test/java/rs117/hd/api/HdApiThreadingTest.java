@@ -1,6 +1,7 @@
 package rs117.hd.api;
 
 import com.google.inject.Guice;
+import java.awt.Color;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -26,7 +27,11 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import rs117.hd.model.PluginModelRegistry;
+import rs117.hd.scene.PluginAtmosphereRegistry;
+import rs117.hd.scene.environments.Environment;
+import rs117.hd.utils.ColorUtils;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
@@ -44,6 +49,7 @@ public class HdApiThreadingTest {
 	private EventBus eventBus;
 	private HdApiTest.TestHdApi api;
 	private PluginModelRegistry registry;
+	private PluginAtmosphereRegistry fogRegistry;
 	private HdApiTest.Inbox inbox;
 	private ExecutorService executor;
 
@@ -53,6 +59,7 @@ public class HdApiThreadingTest {
 		var injector = Guice.createInjector(binder -> binder.bind(EventBus.class).toInstance(eventBus));
 		api = injector.getInstance(HdApiTest.TestHdApi.class);
 		registry = injector.getInstance(PluginModelRegistry.class);
+		fogRegistry = injector.getInstance(PluginAtmosphereRegistry.class);
 		inbox = new HdApiTest.Inbox();
 		eventBus.register(inbox);
 		api.startUp();
@@ -96,6 +103,18 @@ public class HdApiThreadingTest {
 
 	private static String to(String target) {
 		return HdApi.NAMESPACE + ":" + HdApi.SELF + ":" + target;
+	}
+
+	/**
+	 * The environment a transition into an area without fog heads for, with plugin fog added.
+	 */
+	private Environment withFog() {
+		Environment area = Environment.DEFAULT.copy();
+		area.fogDepth = 0;
+		area.groundFogOpacity = 0;
+		Environment to = area.copy();
+		fogRegistry.applyTo(area.copy(), to, true);
+		return to;
 	}
 
 	@Test
@@ -283,11 +302,48 @@ public class HdApiThreadingTest {
 	}
 
 	@Test
+	public void theClientThreadReadsFogWhileSendersChangeIt() throws Exception {
+		int writerCount = THREADS / 2;
+		int changesBefore = fogRegistry.getChanges();
+		var writers = new AtomicInteger(writerCount);
+		runConcurrently(thread -> {
+			if (thread < writerCount) {
+				// Writers: each sender sets and clears its own fog, and ends with it set
+				String sender = "p" + thread;
+				for (int i = 0; i < 300; i++)
+					post(sender, "command:setFog", Map.of("depth", i % 2 == 0 ? thread + 1 : -1, "color", new Color(thread)));
+				post(sender, "command:setFog", Map.of("depth", thread + 1, "color", new Color(thread), "groundFog", thread / 10.0));
+				writers.decrementAndGet();
+			} else {
+				// Readers, like the client thread: only depths some sender set, and a colour only with its sender's fog
+				do {
+					Environment fogged = withFog();
+					assertTrue("Read depth " + fogged.fogDepth, fogged.fogDepth >= 0 && fogged.fogDepth <= writerCount);
+					assertTrue(fogged.pluginFogAmount == 0 || fogged.pluginFogAmount == 1);
+					if (fogged.pluginFogAmount == 1) {
+						int depth = (int) fogged.fogDepth;
+						assertTrue("Read depth " + fogged.fogDepth, depth >= 1 && depth == fogged.fogDepth);
+					}
+				} while (writers.get() > 0);
+			}
+		});
+
+		// Every change was counted, so none can be missed by the environment
+		assertEquals(changesBefore + writerCount * 301, fogRegistry.getChanges());
+		Environment fogged = withFog();
+		assertEquals(writerCount, fogged.fogDepth, 0);
+		assertEquals((writerCount - 1) / 10f, fogged.groundFogOpacity, 1e-6f);
+		assertArrayEquals(ColorUtils.rgb(new Color(writerCount - 1)), fogged.getPluginFogColor(), 0);
+		assertTrue(inbox.messages.isEmpty());
+	}
+
+	@Test
 	public void resetOnlyAffectsItsSenderWhileOthersAreBusy() throws Exception {
 		Model[] kept = new Model[100];
 		for (int i = 0; i < kept.length; i++)
 			kept[i] = plainModel();
 		post("keeper", "command:setObjectId", Map.of("models", kept, "objectId", 7));
+		post("keeper", "command:setFog", Map.of("depth", 7));
 
 		runConcurrently(thread -> {
 			String sender = "p" + thread;
@@ -295,6 +351,8 @@ public class HdApiThreadingTest {
 				Model own = plainModel();
 				post(sender, "command:setObjectId", Map.of("models", new Model[] { own }, "objectId", thread));
 				post(sender, "subscribe:startup", Map.of());
+				post(sender, "command:setFog", Map.of("depth", 100 + thread));
+				post(sender, "command:setLight", Map.of("ambient", 0));
 				post(sender, "command:reset", Map.of());
 				assertEquals(-1, registry.getObjectId(own));
 			}
@@ -302,6 +360,8 @@ public class HdApiThreadingTest {
 
 		for (Model model : kept)
 			assertEquals(7, registry.getObjectId(model));
+		assertEquals(7, withFog().fogDepth, 0);
+		assertEquals(1, withFog().pluginAmbientScale, 0);
 		assertFalse(api.hasSubscriberFor(HdApi.Event.startup));
 		assertTrue(inbox.messages.isEmpty());
 	}
@@ -323,6 +383,8 @@ public class HdApiThreadingTest {
 			while (sending.get()) {
 				post(sender, "subscribe:startup", Map.of());
 				post(sender, "command:setObjectId", Map.of("models", new Model[] { plainModel() }, "objectId", 1));
+				post(sender, "command:setFog", Map.of("depth", 30));
+				post(sender, "command:setLight", Map.of("directional", 0.5));
 				post(sender, "command:ping:" + i++, Map.of());
 				post(sender, "command:reset", Map.of());
 			}
@@ -332,6 +394,7 @@ public class HdApiThreadingTest {
 		api.shutDown();
 		api.startUp();
 		assertFalse(api.hasSubscriberFor(HdApi.Event.startup));
+		assertEquals(0, withFog().fogDepth, 0);
 		inbox.messages.clear();
 		post("p0", "command:ping:done", Map.of());
 		assertEquals("result:ping:done", inbox.only().getName());

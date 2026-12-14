@@ -1,6 +1,7 @@
 package rs117.hd.api;
 
 import com.google.inject.Guice;
+import java.awt.Color;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Array;
 import java.lang.reflect.Proxy;
@@ -17,6 +18,9 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import rs117.hd.model.PluginModelRegistry;
+import rs117.hd.scene.PluginAtmosphereRegistry;
+import rs117.hd.scene.environments.Environment;
+import rs117.hd.utils.ColorUtils;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
@@ -89,6 +93,7 @@ public class HdApiTest {
 	private EventBus eventBus;
 	private TestHdApi api;
 	private PluginModelRegistry registry;
+	private PluginAtmosphereRegistry fogRegistry;
 	private Inbox inbox;
 
 	@Before
@@ -97,6 +102,7 @@ public class HdApiTest {
 		var injector = Guice.createInjector(binder -> binder.bind(EventBus.class).toInstance(eventBus));
 		api = injector.getInstance(TestHdApi.class);
 		registry = injector.getInstance(PluginModelRegistry.class);
+		fogRegistry = injector.getInstance(PluginAtmosphereRegistry.class);
 		inbox = new Inbox();
 		eventBus.register(inbox);
 		api.startUp();
@@ -129,6 +135,22 @@ public class HdApiTest {
 		Model model = mock(Model.class);
 		when(model.getVertexNormalsX()).thenReturn(new int[0]);
 		return model;
+	}
+
+	private static Environment area(float fogDepth, float groundFogOpacity) {
+		Environment area = Environment.DEFAULT.copy();
+		area.fogDepth = fogDepth;
+		area.groundFogOpacity = groundFogOpacity;
+		return area;
+	}
+
+	/**
+	 * The environment a transition into the area heads for, with plugin fog added.
+	 */
+	private Environment withFog(Environment area) {
+		Environment to = area.copy();
+		fogRegistry.applyTo(area.copy(), to, true);
+		return to;
 	}
 
 	@Test
@@ -467,6 +489,262 @@ public class HdApiTest {
 	}
 
 	@Test
+	public void setFogRaisesTheAreasFogAndClears() {
+		Color grey = new Color(0x9AA0A8);
+		post(from("a"), "command:setFog", Map.of("depth", 30, "color", grey, "groundFog", 0.5));
+		assertTrue(inbox.messages.isEmpty());
+		Environment fogged = withFog(area(10, .2f));
+		assertEquals(30, fogged.fogDepth, 0);
+		assertEquals(.5f, fogged.groundFogOpacity, 0);
+		assertEquals(1, fogged.pluginFogAmount, 0);
+		assertArrayEquals(ColorUtils.rgb(grey), fogged.getPluginFogColor(), 0);
+
+		post(from("a"), "command:setFog", Map.of("depth", -1));
+		Environment cleared = withFog(area(10, .2f));
+		assertEquals(10, cleared.fogDepth, 0);
+		assertEquals(.2f, cleared.groundFogOpacity, 0);
+		assertEquals(0, cleared.pluginFogAmount, 0);
+	}
+
+	@Test
+	public void setFogNeverLowersTheAreasFog() {
+		post(from("a"), "command:setFog", Map.of("depth", 20.5f, "groundFog", 0.3));
+		Environment fogged = withFog(area(50, .85f));
+		assertEquals(50, fogged.fogDepth, 0);
+		assertEquals(.85f, fogged.groundFogOpacity, 0);
+	}
+
+	@Test
+	public void setFogWithoutColorKeepsTheAreasColor() {
+		post(from("a"), "command:setFog", Map.of("depth", 30));
+		Environment fogged = withFog(area(10, 0));
+		assertEquals(30, fogged.fogDepth, 0);
+		assertEquals(0, fogged.pluginFogAmount, 0);
+	}
+
+	@Test
+	public void pluginFogIsLeftOutWhenNotEnabled() {
+		post(from("a"), "command:setFog", Map.of("depth", 30, "color", Color.RED, "groundFog", 1));
+		Environment area = area(10, .2f);
+		Environment to = area.copy();
+		fogRegistry.applyTo(area.copy(), to, false);
+		assertEquals(10, to.fogDepth, 0);
+		assertEquals(.2f, to.groundFogOpacity, 0);
+		assertEquals(0, to.pluginFogAmount, 0);
+	}
+
+	@Test
+	public void deepestFogWinsAndSendersOnlyClearTheirOwn() {
+		post(from("a"), "command:setFog", Map.of("depth", 20, "color", Color.RED, "groundFog", 0.7));
+		post(from("b"), "command:setFog", Map.of("depth", 40));
+		post(from("c"), "command:setFog", Map.of("depth", 10, "color", Color.BLUE));
+		Environment fogged = withFog(area(0, 0));
+		assertEquals(40, fogged.fogDepth, 0);
+		assertEquals(.7f, fogged.groundFogOpacity, 0);
+		// The deepest fog with a colour sets the colour
+		assertArrayEquals(ColorUtils.rgb(Color.RED), fogged.getPluginFogColor(), 0);
+
+		post(from("c"), "command:setFog", Map.of("depth", 30, "color", Color.BLUE));
+		assertArrayEquals(ColorUtils.rgb(Color.BLUE), withFog(area(0, 0)).getPluginFogColor(), 0);
+
+		post(from("a"), "command:setFog", Map.of("depth", -1));
+		post(from("b"), "command:reset");
+		fogged = withFog(area(0, 0));
+		assertEquals(30, fogged.fogDepth, 0);
+		assertEquals(0, fogged.groundFogOpacity, 0);
+	}
+
+	@Test
+	public void equallyDeepFogTakesTheColorOfTheSenderWhichSortsFirst() {
+		post(from("z"), "command:setFog", Map.of("depth", 20, "color", Color.BLUE));
+		post(from("a"), "command:setFog", Map.of("depth", 20, "color", Color.RED));
+		assertArrayEquals(ColorUtils.rgb(Color.RED), withFog(area(0, 0)).getPluginFogColor(), 0);
+	}
+
+	@Test
+	public void fogColorFadesInFromItselfAndOutKeepingIt() {
+		post(from("a"), "command:setFog", Map.of("depth", 30, "color", Color.RED));
+		// Fading in from no plugin fog starts from the new colour, so it doesn't pass through black
+		Environment from = area(0, 0);
+		Environment to = from.copy();
+		fogRegistry.applyTo(from, to, true);
+		assertArrayEquals(ColorUtils.rgb(Color.RED), from.getPluginFogColor(), 0);
+		assertEquals(0, from.pluginFogAmount, 0);
+
+		// Fading out keeps the colour, so only the amount changes
+		post(from("a"), "command:setFog", Map.of("depth", -1));
+		Environment fadeFrom = to.copy();
+		Environment fadeTo = area(0, 0);
+		fogRegistry.applyTo(fadeFrom, fadeTo, true);
+		assertEquals(0, fadeTo.pluginFogAmount, 0);
+		assertArrayEquals(ColorUtils.rgb(Color.RED), fadeTo.getPluginFogColor(), 0);
+	}
+
+	@Test
+	public void fogChangesAreCounted() {
+		int changes = fogRegistry.getChanges();
+		post(from("a"), "command:setFog", Map.of("depth", 30));
+		assertEquals(changes + 1, fogRegistry.getChanges());
+		post(from("b"), "command:setFog", Map.of("depth", -1));
+		post(from("b"), "command:reset");
+		assertEquals("Clearing fog which isn't there changes nothing", changes + 1, fogRegistry.getChanges());
+		post(from("a"), "command:reset");
+		assertEquals(changes + 2, fogRegistry.getChanges());
+	}
+
+	@Test
+	public void fogChangesAskForTheirFadeLength() {
+		post(from("a"), "command:setFog", Map.of("depth", 30));
+		assertEquals("Without a fade, the usual length", -1, fogRegistry.getFade(), 0);
+		post(from("a"), "command:setFog", Map.of("depth", 30, "fade", 10));
+		assertEquals(10, fogRegistry.getFade(), 0);
+		post(from("a"), "command:setFog", Map.of("depth", -1, "fade", 2.5));
+		assertEquals(2.5f, fogRegistry.getFade(), 0);
+		post(from("a"), "command:setFog", Map.of("depth", 30, "fade", 0));
+		assertEquals(0, fogRegistry.getFade(), 0);
+		post(from("a"), "command:reset");
+		assertEquals(-1, fogRegistry.getFade(), 0);
+
+		// Clearing fog which isn't there changes nothing, so asks for no fade either
+		post(from("b"), "command:setFog", Map.of("depth", 30, "fade", 10));
+		post(from("a"), "command:setFog", Map.of("depth", -1, "fade", 5));
+		assertEquals(10, fogRegistry.getFade(), 0);
+		// A rejected change asks for nothing
+		post(from("b"), "command:setFog", Map.of("depth", -2, "fade", 5));
+		assertEquals(10, fogRegistry.getFade(), 0);
+	}
+
+	@Test
+	public void setLightDimsAndClears() {
+		post(from("a"), "command:setLight", Map.of("directional", 0.4, "ambient", 0.7f, "fade", 10));
+		assertTrue(inbox.messages.isEmpty());
+		Environment dimmed = withFog(area(0, 0));
+		assertEquals(.4f, dimmed.pluginDirectionalScale, 1e-6f);
+		assertEquals(.7f, dimmed.pluginAmbientScale, 1e-6f);
+		assertEquals(10, fogRegistry.getFade(), 0);
+
+		post(from("a"), "command:setLight", Map.of("ambient", 0.5));
+		dimmed = withFog(area(0, 0));
+		assertEquals("Left out means unchanged", 1, dimmed.pluginDirectionalScale, 0);
+		assertEquals(.5f, dimmed.pluginAmbientScale, 0);
+
+		post(from("a"), "command:setLight", Map.of("fade", 5));
+		Environment cleared = withFog(area(0, 0));
+		assertEquals(1, cleared.pluginDirectionalScale, 0);
+		assertEquals(1, cleared.pluginAmbientScale, 0);
+		assertEquals(5, fogRegistry.getFade(), 0);
+	}
+
+	@Test
+	public void darkestLightWinsAndAppliesWithoutFog() {
+		post(from("a"), "command:setLight", Map.of("directional", 0.3, "ambient", 0.9));
+		post(from("b"), "command:setLight", Map.of("directional", 0.6, "ambient", 0.5));
+		post(from("c"), "command:setLight", Map.of("directional", 0.95, "ambient", 0.8));
+		post(from("d"), "command:setLight", Map.of("directional", 0.9, "ambient", 0.95));
+		Environment area = area(10, 0);
+		Environment to = area.copy();
+		fogRegistry.applyTo(area.copy(), to, false);
+		assertEquals(.3f, to.pluginDirectionalScale, 1e-6f);
+		assertEquals(.5f, to.pluginAmbientScale, 1e-6f);
+		assertEquals(10, to.fogDepth, 0);
+
+		post(from("a"), "command:reset");
+		Environment dimmed = withFog(area(0, 0));
+		assertEquals(.6f, dimmed.pluginDirectionalScale, 1e-6f);
+		assertEquals(.5f, dimmed.pluginAmbientScale, 1e-6f);
+	}
+
+	@Test
+	public void dimmingFadesWithTheEnvironment() {
+		post(from("a"), "command:setLight", Map.of("directional", 0.2, "ambient", 0.6));
+		Environment from = area(0, 0);
+		Environment to = from.copy();
+		fogRegistry.applyTo(from, to, true);
+		Environment halfway = from.copy().interpolate(from, to, .5f);
+		assertEquals(.6f, halfway.pluginDirectionalScale, 1e-6f);
+		assertEquals(.8f, halfway.pluginAmbientScale, 1e-6f);
+	}
+
+	@Test
+	public void setLightRejectsBadArguments() {
+		List<Map<String, Object>> cases = List.of(
+			Map.of("directional", -0.1),
+			Map.of("directional", 1.1),
+			Map.of("ambient", Float.NaN),
+			Map.of("ambient", "0.5"),
+			Map.of("directional", 0.5, "fade", 61),
+			Map.of("directional", 1, "ambient", 1, "fade", -2)
+		);
+		for (var data : cases) {
+			inbox.messages.clear();
+			post(from("a"), "command:setLight:1", data);
+			var reply = inbox.only();
+			assertEquals(data.toString(), "error:protocol:1", reply.getName());
+			assertTrue(((String) reply.getData().get("message")).startsWith("setLight: "));
+		}
+		assertEquals(1, withFog(area(0, 0)).pluginAmbientScale, 0);
+	}
+
+	@Test
+	public void onlyColoredFogAddsHaze() {
+		Environment area = area(6.5f, 0);
+		assertEquals(0, PluginAtmosphereRegistry.getHaze(withFog(area)), 0);
+		post(from("a"), "command:setFog", Map.of("depth", 30));
+		assertEquals("No colour to show", 0, PluginAtmosphereRegistry.getHaze(withFog(area)), 0);
+		post(from("a"), "command:setFog", Map.of("depth", 30, "color", Color.GRAY));
+		assertEquals(.95f, PluginAtmosphereRegistry.getHaze(withFog(area)), .001f);
+		// Never entirely opaque, since that would take an infinite density
+		post(from("a"), "command:setFog", Map.of("depth", 1000, "color", Color.GRAY));
+		float density = PluginAtmosphereRegistry.addHaze(new float[3], 0, new float[3], PluginAtmosphereRegistry.getHaze(withFog(area)));
+		assertTrue("Density " + density, density < 10);
+	}
+
+	@Test
+	public void hazeTintsTheHorizonEvenlyAsItFades() {
+		float[] black = { 0, 0, 0 };
+		float[] white = { 1, 1, 1 };
+		for (float ownDensity : new float[] { 0, .065f, 3 }) {
+			for (float haze = 0; haze < .96f; haze += .05f) {
+				float[] fog = black.clone();
+				float density = PluginAtmosphereRegistry.addHaze(fog, ownDensity, white, haze);
+				assertTrue("Never thins the sky's own haze", density >= ownDensity);
+				// What's seen at the horizon, where the shader hides 1 - exp(-density) of the sky
+				float seen = fog[0] * (1 - (float) Math.exp(-density));
+				assertEquals("Haze " + haze + " over " + ownDensity, haze, seen, .01f);
+			}
+		}
+	}
+
+	@Test
+	public void setFogRejectsBadArguments() {
+		List<Map<String, Object>> cases = List.of(
+			Map.of(),
+			Map.of("depth", "30"),
+			Map.of("depth", -2),
+			Map.of("depth", Float.NaN),
+			Map.of("depth", Double.POSITIVE_INFINITY),
+			Map.of("depth", 30, "groundFog", 1.5),
+			Map.of("depth", 30, "groundFog", -0.1),
+			Map.of("depth", 30, "groundFog", "0.5"),
+			Map.of("depth", 30, "color", "grey"),
+			Map.of("depth", 30, "fade", -0.5),
+			Map.of("depth", 30, "fade", 61),
+			Map.of("depth", 30, "fade", Float.NaN),
+			Map.of("depth", 30, "fade", "10"),
+			Map.of("depth", -1, "fade", 61),
+			Map.of("depth", 30, "color", 0x9AA0A8)
+		);
+		for (var data : cases) {
+			inbox.messages.clear();
+			post(from("a"), "command:setFog:1", data);
+			var reply = inbox.only();
+			assertEquals(data.toString(), "error:protocol:1", reply.getName());
+			assertTrue(((String) reply.getData().get("message")).startsWith("setFog: "));
+		}
+		assertEquals(0, withFog(area(0, 0)).fogDepth, 0);
+	}
+
+	@Test
 	public void resetClearsOnlyTheSendersState() {
 		Model a = model();
 		Model b = model();
@@ -474,6 +752,10 @@ public class HdApiTest {
 		post(from("b"), "subscribe:shutdown");
 		post(from("a"), "command:setObjectId", Map.of("models", new Model[] { a }, "objectId", 1));
 		post(from("b"), "command:setObjectId", Map.of("models", new Model[] { b }, "objectId", 2));
+		post(from("a"), "command:setFog", Map.of("depth", 40));
+		post(from("b"), "command:setFog", Map.of("depth", 20));
+		post(from("a"), "command:setLight", Map.of("ambient", 0.2));
+		post(from("b"), "command:setLight", Map.of("ambient", 0.6));
 
 		post(from("a"), "command:reset");
 		assertTrue(inbox.messages.isEmpty());
@@ -481,6 +763,8 @@ public class HdApiTest {
 		assertTrue(api.hasSubscriberFor(HdApi.Event.shutdown));
 		assertEquals(-1, registry.getObjectId(a));
 		assertEquals(2, registry.getObjectId(b));
+		assertEquals(20, withFog(area(0, 0)).fogDepth, 0);
+		assertEquals(.6f, withFog(area(0, 0)).pluginAmbientScale, 1e-6f);
 	}
 
 	@Test
@@ -531,11 +815,16 @@ public class HdApiTest {
 		// As if another thread was still handling these when 117 HD shut down
 		api.onPluginMessage(new PluginMessage(from("a"), "subscribe:startup", Map.of()));
 		api.onPluginMessage(new PluginMessage(from("a"), "command:setObjectId", Map.of("models", new Model[] { a }, "objectId", 1)));
+		api.onPluginMessage(new PluginMessage(from("a"), "command:setFog", Map.of("depth", 40, "fade", 10)));
+		api.onPluginMessage(new PluginMessage(from("a"), "command:setLight", Map.of("ambient", 0.5)));
 		assertTrue(api.hasSubscriberFor(HdApi.Event.startup));
 
 		api.startUp();
 		assertFalse(api.hasSubscriberFor(HdApi.Event.startup));
 		assertEquals(-1, registry.getObjectId(a));
+		assertEquals(0, withFog(area(0, 0)).fogDepth, 0);
+		assertEquals(1, withFog(area(0, 0)).pluginAmbientScale, 0);
+		assertEquals(-1, fogRegistry.getFade(), 0);
 	}
 
 	@Test
@@ -543,10 +832,12 @@ public class HdApiTest {
 		Model a = model();
 		post(from("a"), "subscribe:startup");
 		post(from("a"), "command:setObjectId", Map.of("models", new Model[] { a }, "objectId", 1));
+		post(from("a"), "command:setFog", Map.of("depth", 40));
 
 		api.shutDown();
 		assertFalse(api.hasSubscriberFor(HdApi.Event.startup));
 		assertEquals(-1, registry.getObjectId(a));
+		assertEquals(0, withFog(area(0, 0)).fogDepth, 0);
 
 		inbox.messages.clear();
 		post(from("a"), "command:ping:1");
