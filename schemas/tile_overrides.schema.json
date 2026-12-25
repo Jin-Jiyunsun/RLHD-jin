@@ -124,6 +124,10 @@
         "type": "integer",
         "description": "Shift the tile up by a fixed amount."
       },
+      "waterHeight": {
+        "type": "integer",
+        "description": "Flatten the tile's water to this scene height, where lower values are higher up. The underwater terrain is generated below it as usual, and heightOffset still applies. Useful for forced water on sloped hidden tiles. Defaults to the tile's own height."
+      },
       "replacements": {
         "type": "object",
         "description": "An ordered map of replacement override names and one or more conditions they should apply under.",

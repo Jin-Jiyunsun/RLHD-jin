@@ -557,7 +557,7 @@ public class LegacySceneUploader {
 		if (paint != null)
 			waterType = proceduralGenerator.seasonalWaterType(override, paint.getTexture());
 
-		bufferLengths = uploadHDTilePaintUnderwater(sceneContext, tile, worldPos, waterType);
+		bufferLengths = uploadHDTilePaintUnderwater(sceneContext, tile, worldPos, waterType, override);
 		bufferLength += bufferLengths[0];
 		uvBufferLength += bufferLengths[1];
 		underwaterTerrain += bufferLengths[2];
@@ -594,6 +594,8 @@ public class LegacySceneUploader {
 		int seHeight = tileHeights[tileZ][tileExX + 1][tileExY];
 		int neHeight = tileHeights[tileZ][tileExX + 1][tileExY + 1];
 		int nwHeight = tileHeights[tileZ][tileExX][tileExY + 1];
+		if (waterType != WaterType.NONE && override.waterHeight != null)
+			swHeight = seHeight = neHeight = nwHeight = override.waterHeight;
 
 		int bufferLength = 0;
 		int uvBufferLength = 0;
@@ -793,7 +795,13 @@ public class LegacySceneUploader {
 		return new int[]{bufferLength, uvBufferLength, underwaterTerrain};
 	}
 
-	private int[] uploadHDTilePaintUnderwater(LegacySceneContext sceneContext, Tile tile, int[] worldPos, WaterType waterType) {
+	private int[] uploadHDTilePaintUnderwater(
+		LegacySceneContext sceneContext,
+		Tile tile,
+		int[] worldPos,
+		WaterType waterType,
+		TileOverride override
+	) {
 		final Scene scene = sceneContext.scene;
 		final Point tilePoint = tile.getSceneLocation();
 		final int tileX = tilePoint.getX();
@@ -815,6 +823,8 @@ public class LegacySceneUploader {
 		int seHeight = tileHeights[tileZ][tileExX + 1][tileExY];
 		int neHeight = tileHeights[tileZ][tileExX + 1][tileExY + 1];
 		int nwHeight = tileHeights[tileZ][tileExX][tileExY + 1];
+		if (waterType != WaterType.NONE && override.waterHeight != null)
+			swHeight = seHeight = neHeight = nwHeight = override.waterHeight;
 
 		int bufferLength = 0;
 		int uvBufferLength = 0;
@@ -1079,6 +1089,9 @@ public class LegacySceneUploader {
 				} else {
 					// set colors for the shoreline to create a foam effect in the water shader
 					colorA = colorB = colorC = 127;
+					if (override.waterHeight != null)
+						for (int i = 0; i < 3; i++)
+							localVertices[i][1] = override.waterHeight;
 					if (sceneContext.isVertexWater(vertexKeyA) && sceneContext.isVertexLand(vertexKeyA))
 						colorA = 0;
 					if (sceneContext.isVertexWater(vertexKeyB) && sceneContext.isVertexLand(vertexKeyB))
@@ -1237,6 +1250,9 @@ public class LegacySceneUploader {
 
 				int textureId = faceTextures == null ? -1 : faceTextures[face];
 				WaterType waterType = proceduralGenerator.seasonalWaterType(override, textureId);
+				if (waterType != WaterType.NONE && override.waterHeight != null)
+					for (int i = 0; i < 3; i++)
+						localVertices[i][1] = override.waterHeight;
 
 				float aTerrainData = Float.intBitsToFloat(packTerrainData(true, max(1, depthA), waterType, tileZ));
 				float bTerrainData = Float.intBitsToFloat(packTerrainData(true, max(1, depthB), waterType, tileZ));

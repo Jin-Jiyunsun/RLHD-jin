@@ -67,6 +67,8 @@ public class TileOverride {
 	public int uvOrientation;
 	public float uvScale = 1;
 	public int heightOffset;
+	@Nullable
+	public Integer waterHeight;
 	@SerializedName("replacements")
 	public LinkedHashMap<String, JsonElement> rawReplacements;
 

@@ -928,6 +928,8 @@ public class SceneUploader implements AutoCloseable {
 		int seHeight = tileHeights[tileZ][tileExX + 1][tileExY];
 		int neHeight = tileHeights[tileZ][tileExX + 1][tileExY + 1];
 		int nwHeight = tileHeights[tileZ][tileExX][tileExY + 1];
+		if (waterType != WaterType.NONE && override.waterHeight != null)
+			swHeight = seHeight = neHeight = nwHeight = override.waterHeight;
 
 		// 0,0
 		final int lx0 = lx;
@@ -1301,6 +1303,9 @@ public class SceneUploader implements AutoCloseable {
 			int lx2 = vertexX[vertex2] - basex;
 			int ly2 = vertexY[vertex2];
 			int lz2 = vertexZ[vertex2] - basez;
+
+			if (isWater && override.waterHeight != null)
+				ly0 = ly1 = ly2 = override.waterHeight;
 
 			ProceduralGenerator.faceVertexKeys(tile, face, vertices, vertexKeys);
 			ProceduralGenerator.faceLocalVertices(tile, face, vertices);

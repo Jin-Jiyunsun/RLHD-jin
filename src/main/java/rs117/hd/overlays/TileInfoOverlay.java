@@ -505,6 +505,14 @@ public class TileInfoOverlay extends Overlay implements MouseListener, MouseWhee
 			lines.add("Zone: " + (tileExX / 8) + ", " + (tileExY / 8) + ", " + tileZ);
 			lines.add("Scene point: " + tileX + ", " + tileY + ", " + tileZ);
 			lines.add("World point: " + Arrays.toString(worldPos));
+			int[][] heights = scene.getTileHeights()[tileZ];
+			lines.add(String.format(
+				"Heights: SW %d, SE %d, NE %d, NW %d",
+				heights[tileExX][tileExY],
+				heights[tileExX + 1][tileExY],
+				heights[tileExX + 1][tileExY + 1],
+				heights[tileExX][tileExY + 1]
+			));
 			lines.add(String.format(
 				"Region ID: %d (%d, %d)",
 				HDUtils.worldToRegionID(worldPos),
