@@ -11617,6 +11617,15 @@
     "waterType": "SWAMP_WATER"
   },
   {
+    "name": "WYRMSCRAIG_CAVERN_ENTRANCE_WATER_FIX",
+    "area": "test123",
+    "waterType": "WATER",
+    "forced": true,
+    "waterHeight": 0,
+    "underlayIds": [0, 50 ],
+    "overlayIds": [ 643 ]
+  },
+  {
     "name": "WYRMSCRAIG_CLIFFS",
     "area": "WYRMSCRAIG",
     "overlayIds": [ 643 ],

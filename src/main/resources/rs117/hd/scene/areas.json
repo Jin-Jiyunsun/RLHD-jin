@@ -10428,6 +10428,12 @@
     "hideOtherAreas": true
   },
   {
+    "name": "test123",
+    "aabbs": [
+      [ 2562, 2201, 2567, 2205, 0 ]
+    ]
+  },
+  {
     "name": "ANCIENT_CAVERN_2",
     "regions": [ 6994, 6995 ],
     "hideOtherAreas": true
