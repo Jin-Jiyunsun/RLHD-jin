@@ -406,22 +406,7 @@ public class LegacySceneUploader {
 			// below the boats at Pest Control, or any other custom tile. To work around this, we can instead draw all hidden tiles at once
 			// at the start of the frame. This currently means they will only draw correctly if they're always behind everything else.
 			if (vertexCount > 0 && depthTested) {
-				int tileX = tileExX - sceneContext.sceneOffset;
-				int tileY = tileExY - sceneContext.sceneOffset;
-
-				// Draw the tile at the start of each frame
-				sceneContext.staticUnorderedModelBuffer
-					.ensureCapacity(8)
-					.getBuffer()
-					.put(vertexOffset)
-					.put(uvOffset)
-					.put(vertexCount / 3)
-					.put(sceneContext.staticVertexCount)
-					.put(0)
-					.put(tileX * LOCAL_TILE_SIZE)
-					.put(0)
-					.put(tileY * LOCAL_TILE_SIZE);
-				sceneContext.staticVertexCount += vertexCount;
+				drawTileAtStartOfFrame(sceneContext, tileExX, tileExY, vertexOffset, uvOffset, vertexCount);
 
 				// Since we're now drawing this tile at the beginning of the frame, remove its vertices from the draw callback
 				vertexCount = 0;
@@ -436,6 +421,14 @@ public class LegacySceneUploader {
 				sceneTilePaint.setBufferOffset(vertexOffset);
 				sceneTilePaint.setUvBufferOffset(uvOffset);
 			}
+		}
+
+		var waterLayer = sceneContext.getWaterLayer(tile.getRenderLevel(), tileExX, tileExY);
+		if (waterLayer != null) {
+			int vertexOffset = sceneContext.getVertexOffset();
+			int uvOffset = sceneContext.getUvOffset();
+			int vertexCount = upload(sceneContext, tile, worldPos, waterLayer, null)[0];
+			drawTileAtStartOfFrame(sceneContext, tileExX, tileExY, vertexOffset, uvOffset, vertexCount);
 		}
 
 		var sceneTileModel = tile.getSceneTileModel();
@@ -541,6 +534,28 @@ public class LegacySceneUploader {
 		}
 	}
 
+	private static void drawTileAtStartOfFrame(
+		LegacySceneContext sceneContext,
+		int tileExX,
+		int tileExY,
+		int vertexOffset,
+		int uvOffset,
+		int vertexCount
+	) {
+		sceneContext.staticUnorderedModelBuffer
+			.ensureCapacity(8)
+			.getBuffer()
+			.put(vertexOffset)
+			.put(uvOffset)
+			.put(vertexCount / 3)
+			.put(sceneContext.staticVertexCount)
+			.put(0)
+			.put((tileExX - sceneContext.sceneOffset) * LOCAL_TILE_SIZE)
+			.put(0)
+			.put((tileExY - sceneContext.sceneOffset) * LOCAL_TILE_SIZE);
+		sceneContext.staticVertexCount += vertexCount;
+	}
+
 	private int[] upload(
 		LegacySceneContext sceneContext,
 		Tile tile,
@@ -554,8 +569,8 @@ public class LegacySceneUploader {
 
 		int[] bufferLengths;
 		WaterType waterType = WaterType.NONE;
-		if (paint != null)
-			waterType = proceduralGenerator.seasonalWaterType(override, paint.getTexture());
+		if (paint != null || override.waterLayer)
+			waterType = proceduralGenerator.seasonalWaterType(override, paint == null ? -1 : paint.getTexture());
 
 		bufferLengths = uploadHDTilePaintUnderwater(sceneContext, tile, worldPos, waterType, override);
 		bufferLength += bufferLengths[0];
@@ -610,7 +625,7 @@ public class LegacySceneUploader {
 		int localNeVertexX = localX + LOCAL_TILE_SIZE;
 		int localNeVertexY = localY + LOCAL_TILE_SIZE;
 
-		int[] vertexKeys = ProceduralGenerator.tileVertexKeys(sceneContext, tile);
+		int[] vertexKeys = ProceduralGenerator.tileVertexKeys(sceneContext, tile, override);
 		int swVertexKey = vertexKeys[0];
 		int seVertexKey = vertexKeys[1];
 		int nwVertexKey = vertexKeys[2];
@@ -839,13 +854,14 @@ public class LegacySceneUploader {
 		int localNeVertexX = LOCAL_TILE_SIZE;
 		int localNeVertexY = LOCAL_TILE_SIZE;
 
-		int[] vertexKeys = ProceduralGenerator.tileVertexKeys(sceneContext, tile);
+		int[] vertexKeys = ProceduralGenerator.tileVertexKeys(sceneContext, tile, override);
 		int swVertexKey = vertexKeys[0];
 		int seVertexKey = vertexKeys[1];
 		int nwVertexKey = vertexKeys[2];
 		int neVertexKey = vertexKeys[3];
 
-		if (sceneContext.isTileFlagSet(tileZ, tileExX, tileExY, TILE_WATER_FLAG) && !waterType.skipUnderwaterTerrain) {
+		boolean isWater = override.waterLayer || sceneContext.isTileFlagSet(tileZ, tileExX, tileExY, TILE_WATER_FLAG);
+		if (isWater && !waterType.skipUnderwaterTerrain) {
 			// underwater terrain
 
 			underwaterTerrain = 1;

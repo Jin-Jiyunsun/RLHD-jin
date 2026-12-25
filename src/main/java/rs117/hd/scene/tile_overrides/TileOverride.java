@@ -69,6 +69,7 @@ public class TileOverride {
 	public int heightOffset;
 	@Nullable
 	public Integer waterHeight;
+	public boolean waterLayer;
 	@SerializedName("replacements")
 	public LinkedHashMap<String, JsonElement> rawReplacements;
 
@@ -131,6 +132,14 @@ public class TileOverride {
 		if (waterType == null) {
 			log.warn("Undefined water type in tile override: {}", this);
 			waterType = WaterType.NONE;
+		}
+
+		if (waterLayer) {
+			if (waterType == WaterType.NONE || waterHeight == null)
+				throw new IllegalStateException("waterLayer requires waterType and waterHeight");
+			if (ids != null)
+				throw new IllegalStateException("waterLayer applies to whole areas, and can't be limited to overlayIds or underlayIds");
+			forced = true; // Layers are drawn without any tile paint of their own
 		}
 
 		if (forced) {

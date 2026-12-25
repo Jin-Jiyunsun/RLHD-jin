@@ -71,6 +71,8 @@ public class SceneContext {
 	public byte[][] filledTiles = new byte[EXTENDED_SCENE_SIZE][EXTENDED_SCENE_SIZE];
 	public byte[] tileFlags;
 	public char[] tileOverrideIndices;
+	@Nullable
+	private Int2ObjectHashMap<TileOverride> waterLayers;
 
 	// Terrain data
 	public Int2ObjectHashMap<Material> vertexTerrainTexture;
@@ -222,6 +224,21 @@ public class SceneContext {
 		indices[1] = (tileIdx / sizeX) % sizeZ;
 		indices[2] = tileIdx / (sizeX * sizeZ);
 		return indices;
+	}
+
+	public void clearWaterLayers() {
+		waterLayers = null;
+	}
+
+	public void setWaterLayer(int plane, int x, int y, TileOverride override) {
+		if (waterLayers == null)
+			waterLayers = new Int2ObjectHashMap<>();
+		waterLayers.put(getTileIdx(plane, x, y), override);
+	}
+
+	@Nullable
+	public TileOverride getWaterLayer(int plane, int x, int y) {
+		return waterLayers == null ? null : waterLayers.get(getTileIdx(plane, x, y));
 	}
 
 	public int getTileIdx(int plane, int x, int y) {

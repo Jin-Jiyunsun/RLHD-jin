@@ -25,6 +25,7 @@
 package rs117.hd.scene;
 
 import java.util.Arrays;
+import javax.annotation.Nullable;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 import lombok.extern.slf4j.Slf4j;
@@ -106,7 +107,24 @@ public class ProceduralGenerator {
 	 * @param tile to get the vertex keys of
 	 */
 	public static void tileVertexKeys(SceneContext ctx, Tile tile, int[][] tileVertices, int[] vertexHashes) {
+		tileVertexKeys(ctx, tile, TileOverride.NONE, tileVertices, vertexHashes);
+	}
+
+	/**
+	 * Gets the vertex keys for a tile when drawn by the given override. The vertices of water layers sit
+	 * at the height of the water, so that they stay separate from the vertices of the tile above.
+	 */
+	public static void tileVertexKeys(
+		SceneContext ctx,
+		Tile tile,
+		TileOverride override,
+		int[][] tileVertices,
+		int[] vertexHashes
+	) {
 		tileVertices(ctx, tile, tileVertices);
+		if (override.waterLayer)
+			for (int[] vertex : tileVertices)
+				vertex[1] = override.waterHeight;
 
 		vertexHashes[0] = tileVertexHash(tileVertices[0]);
 		vertexHashes[1] = tileVertexHash(tileVertices[1]);
@@ -118,6 +136,7 @@ public class ProceduralGenerator {
 		sceneContext.tileFlags = null;
 		sceneContext.vertexTerrainData = null;
 		sceneContext.tileOverrideIndices = null;
+		sceneContext.clearWaterLayers();
 		sceneContext.vertexTerrainTexture = null;
 		sceneContext.vertexTerrainNormals = null;
 	}
@@ -468,14 +487,9 @@ public class ProceduralGenerator {
 		}
 	}
 
-	public static void tileVertexKeys(SceneContext ctx, Tile tile, int[] vertexHashes) {
-		int[][] vertices = new int[4][3];
-		tileVertexKeys(ctx, tile, vertices, vertexHashes);
-	}
-
-	public static int[] tileVertexKeys(SceneContext ctx, Tile tile) {
+	public static int[] tileVertexKeys(SceneContext ctx, Tile tile, TileOverride override) {
 		int[] vertexHashes = new int[4];
-		tileVertexKeys(ctx, tile, vertexHashes);
+		tileVertexKeys(ctx, tile, override, new int[4][3], vertexHashes);
 		return vertexHashes;
 	}
 
@@ -790,6 +804,7 @@ public class ProceduralGenerator {
 	final class UnderwaterTerrainGenerator {
 		private final int[][] vertices = new int[4][3];
 		private final int[] hashes = new int[4];
+		private final int[] worldPos = new int[3];
 
 		private final byte[][][] underwaterDepthLevels = new byte[MAX_Z][EXTENDED_SCENE_SIZE + 1][EXTENDED_SCENE_SIZE + 1];
 
@@ -812,6 +827,7 @@ public class ProceduralGenerator {
 			// bit 2 set if a tile will be skipped when the scene is drawn,
 			// 	this is due to certain edge cases with water on the same X/Y on different planes
 			sceneContext.tileFlags = new byte[MAX_Z * sizeX * sizeY];
+			sceneContext.clearWaterLayers();
 			sceneContext.vertexTerrainData = new Int2IntHashMap(
 				prevSceneCtx != null && prevSceneCtx.vertexTerrainData != null ?
 					prevSceneCtx.vertexTerrainData.capacity() : 0);
@@ -857,6 +873,22 @@ public class ProceduralGenerator {
 						final SceneTileModel tileModel = tilePaint == null ? tile.getSceneTileModel() : null;
 						var mainOverride = sceneContext.getTileOverride(tileZ, x, y, TILE_OVERRIDE_MAIN);
 
+						// The tile above a water layer shouldn't be treated as shoreline by the water below it
+						var waterLayer = findWaterLayer(sceneContext, tile, tileZ, x, y);
+						if (waterLayer != null) {
+							sceneContext.setWaterLayer(tileZ, x, y, waterLayer);
+							maxZ = max(maxZ, z);
+							minZ = min(minZ, z);
+							minX[z] = min(minX[z], x);
+							maxX[z] = max(maxX[z], x);
+							minY[z] = min(minY[z], y);
+							maxY[z] = max(maxY[z], y);
+
+							tileVertexKeys(sceneContext, tile, waterLayer, vertices, hashes);
+							for (int i = 0; i < hashes.length; i++)
+								sceneContext.setVertexIsWater(hashes[i]);
+						}
+
 						if (tilePaint != null || mainOverride.forced) {
 							tileVertexKeys(sceneContext, tile, vertices, hashes);
 
@@ -865,10 +897,12 @@ public class ProceduralGenerator {
 									for (int i = 0; i < hashes.length; i++)
 										sceneContext.setVertexIsLand(hashes[i]);
 
-								zUnderwaterDepthLevels[x][y] = 0;
-								zUnderwaterDepthLevels[x + 1][y] = 0;
-								zUnderwaterDepthLevels[x][y + 1] = 0;
-								zUnderwaterDepthLevels[x + 1][y + 1] = 0;
+								if (waterLayer == null) {
+									zUnderwaterDepthLevels[x][y] = 0;
+									zUnderwaterDepthLevels[x + 1][y] = 0;
+									zUnderwaterDepthLevels[x][y + 1] = 0;
+									zUnderwaterDepthLevels[x + 1][y + 1] = 0;
+								}
 							} else {
 								// Stop tiles on the same X,Y coordinates on different planes from
 								// each generating water. Prevents undesirable results in certain places.
@@ -914,18 +948,7 @@ public class ProceduralGenerator {
 							// Stop tiles on the same X,Y coordinates on different planes from
 							// each generating water. Prevents undesirable results in certain places.
 							if (z > 0) {
-								boolean tileIncludesWater = false;
-								for (int face = 0; face < faceCount; face++) {
-									var override = ProceduralGenerator.isOverlayFace(tile, face) ? overlayOverride : underlayOverride;
-									int textureId = tileModel.getTriangleTextureId() == null ? -1 :
-										tileModel.getTriangleTextureId()[face];
-									if (seasonalWaterType(override, textureId) != WaterType.NONE) {
-										tileIncludesWater = true;
-										break;
-									}
-								}
-
-								if (tileIncludesWater) {
+								if (includesWater(sceneContext, tile, tileZ, x, y)) {
 									boolean continueLoop = false;
 
 									for (int checkZ = 0; checkZ < z; ++checkZ) {
@@ -959,7 +982,7 @@ public class ProceduralGenerator {
 										if (tileModel.getTriangleColorA()[face] != HIDDEN_HSL || override.forced)
 											sceneContext.setVertexIsLand(hashes[vertex]);
 
-										if (vertices[vertex][0] % LOCAL_TILE_SIZE == 0 && vertices[vertex][2] % LOCAL_TILE_SIZE == 0) {
+										if (waterLayer == null && vertices[vertex][0] % LOCAL_TILE_SIZE == 0 && vertices[vertex][2] % LOCAL_TILE_SIZE == 0) {
 											int vX = (vertices[vertex][0] >> LOCAL_COORD_BITS) + sceneContext.sceneOffset;
 											int vY = (vertices[vertex][2] >> LOCAL_COORD_BITS) + sceneContext.sceneOffset;
 
@@ -979,7 +1002,7 @@ public class ProceduralGenerator {
 										sceneContext.setVertexIsWater(hashes[vertex]);
 								}
 							}
-						} else {
+						} else if (waterLayer == null) {
 							zUnderwaterDepthLevels[x][y] = 0;
 							zUnderwaterDepthLevels[x + 1][y] = 0;
 							zUnderwaterDepthLevels[x][y + 1] = 0;
@@ -1033,15 +1056,19 @@ public class ProceduralGenerator {
 						if (tile == null)
 							continue;
 
-						if (!sceneContext.isTileFlagSet(z, x, y, TILE_WATER_FLAG))
-							continue;
-
 						if (tile.getBridge() != null)
 							tile = tile.getBridge();
 
-						TileOverride override = sceneContext.getTileOverride(tile.getRenderLevel(), x, y, TILE_OVERRIDE_MAIN);
+						final int tileZ = tile.getRenderLevel();
+						TileOverride override = sceneContext.getWaterLayer(tileZ, x, y);
+						if (override == null) {
+							if (!sceneContext.isTileFlagSet(z, x, y, TILE_WATER_FLAG))
+								continue;
+							override = sceneContext.getTileOverride(tileZ, x, y, TILE_OVERRIDE_MAIN);
+						}
+
 						if (tile.getSceneTilePaint() != null || override.forced) {
-							tileVertexKeys(sceneContext, tile, vertices, hashes);
+							tileVertexKeys(sceneContext, tile, override, vertices, hashes);
 
 							final int swVertex = getHeightOffset(z, x, y);
 							final int seVertex = getHeightOffset(z, x + 1, y);
@@ -1104,6 +1131,48 @@ public class ProceduralGenerator {
 					for (int x = 0; x < sizeX; ++x)
 						System.arraycopy(this.underwaterDepthLevels[z][x], 0, sceneUnderwaterDepthLevels[z][x], 0, sizeY);
 			}
+		}
+
+		/**
+		 * Finds the water layer to draw in addition to the tile, unless there's already water there.
+		 */
+		@Nullable
+		private TileOverride findWaterLayer(SceneContext sceneContext, Tile tile, int tileZ, int x, int y) {
+			if (!tileOverrideManager.hasWaterLayers())
+				return null;
+
+			sceneContext.extendedSceneToWorld(x, y, tileZ, worldPos);
+			var waterLayer = tileOverrideManager.getWaterLayer(worldPos);
+			if (waterLayer == null || includesWater(sceneContext, tile, tileZ, x, y))
+				return null;
+
+			// Only the lowest tile should draw the layer if the area covers multiple planes
+			for (int z = 0; z < tileZ; z++)
+				if (sceneContext.isTileFlagSet(z, x, y, TILE_WATER_FLAG) || sceneContext.getWaterLayer(z, x, y) != null)
+					return null;
+
+			return waterLayer;
+		}
+
+		private boolean includesWater(SceneContext sceneContext, Tile tile, int tileZ, int x, int y) {
+			var tilePaint = tile.getSceneTilePaint();
+			var tileModel = tile.getSceneTileModel();
+			var mainOverride = sceneContext.getTileOverride(tileZ, x, y, TILE_OVERRIDE_MAIN);
+			if (tilePaint != null || mainOverride.forced)
+				return seasonalWaterType(mainOverride, tilePaint == null ? -1 : tilePaint.getTexture()) != WaterType.NONE;
+			if (tileModel == null)
+				return false;
+
+			var overlayOverride = sceneContext.getTileOverride(tileZ, x, y, TILE_OVERRIDE_OVERLAY);
+			var underlayOverride = sceneContext.getTileOverride(tileZ, x, y, TILE_OVERRIDE_UNDERLAY);
+			final int[] textures = tileModel.getTriangleTextureId();
+			final int faceCount = tileModel.getFaceX().length;
+			for (int face = 0; face < faceCount; face++) {
+				var override = ProceduralGenerator.isOverlayFace(tile, face) ? overlayOverride : underlayOverride;
+				if (seasonalWaterType(override, textures == null ? -1 : textures[face]) != WaterType.NONE)
+					return true;
+			}
+			return false;
 		}
 
 		private int getHeightOffset(int z, int x, int y) {

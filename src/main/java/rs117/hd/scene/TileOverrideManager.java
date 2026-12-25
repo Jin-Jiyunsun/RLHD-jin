@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 import lombok.extern.slf4j.Slf4j;
@@ -55,6 +56,7 @@ public class TileOverrideManager {
 	private boolean trackReplacements;
 	private List<TileOverride> anyMatchOverrides;
 	private Int2ObjectHashMap<List<TileOverride>> idMatchOverrides;
+	private List<TileOverride> waterLayerOverrides;
 
 	public void startUp() {
 		fileWatcher = TILE_OVERRIDES_PATH.watch((path, first) -> clientThread.invoke(() -> reload(first)));
@@ -67,6 +69,7 @@ public class TileOverrideManager {
 		fileWatcher = null;
 		anyMatchOverrides = null;
 		idMatchOverrides = null;
+		waterLayerOverrides = null;
 	}
 
 	public void reload(boolean skipSceneReload) {
@@ -94,6 +97,7 @@ public class TileOverrideManager {
 
 			List<TileOverride> anyMatch = new ArrayList<>();
 			Int2ObjectHashMap<List<TileOverride>> idMatch = new Int2ObjectHashMap<>();
+			List<TileOverride> waterLayers = new ArrayList<>();
 
 			var tileOverrideVars = plugin.vars.aliases(Map.of(
 				"textures", "groundTextures"
@@ -114,6 +118,12 @@ public class TileOverrideManager {
 				if (override.area == Area.NONE)
 					continue;
 
+				// Water layers are drawn in addition to the tile's regular override, so they must not take its place
+				if (override.waterLayer) {
+					waterLayers.add(override);
+					continue;
+				}
+
 				override.replacement = trackReplacements ? override : override.resolveConstantReplacements();
 				if (override.ids != null) {
 					for (int id : override.ids) {
@@ -129,6 +139,7 @@ public class TileOverrideManager {
 
 			anyMatchOverrides = anyMatch;
 			idMatchOverrides = idMatch;
+			waterLayerOverrides = waterLayers;
 			OVERRIDES = allOverrides;
 
 			log.debug("Loaded {} tile overrides", allOverrides.length);
@@ -226,6 +237,20 @@ public class TileOverrideManager {
 		LocalPoint lp = tile.getLocalLocation();
 		var worldPos = localToWorld(sceneContext.scene, lp.getX(), lp.getY(), tile.getRenderLevel());
 		return getOverride(sceneContext, tile, worldPos);
+	}
+
+	public boolean hasWaterLayers() {
+		return !waterLayerOverrides.isEmpty();
+	}
+
+	@Nullable
+	public TileOverride getWaterLayer(int[] worldPos) {
+		for (int i = 0; i < waterLayerOverrides.size(); i++) {
+			var override = waterLayerOverrides.get(i);
+			if (override.area.containsPoint(worldPos))
+				return override;
+		}
+		return null;
 	}
 
 	@Nonnull

@@ -406,6 +406,14 @@ public class SceneUploader implements AutoCloseable {
 
 		final boolean isTileVisBelow = (settings[tileZ][tileExX][tileExY] & TILE_FLAG_VIS_BELOW) != 0;
 
+		TileOverride waterLayer = ctx.getWaterLayer(tileZ, tileExX, tileExY);
+		if (waterLayer != null) {
+			// Make room for both the water surface and the potentially double-sided underwater terrain
+			z.hasWater = true;
+			z.sizeO += 6;
+			z.sizeF += 4;
+		}
+
 		SceneTilePaint paint = t.getSceneTilePaint();
 		SceneTileModel model = t.getSceneTileModel();
 		TileOverride override = ctx.getTileOverride(tileZ, tileExX, tileExY, TILE_OVERRIDE_MAIN);
@@ -551,6 +559,22 @@ public class SceneUploader implements AutoCloseable {
 				);
 			} else if (model != null) {
 				uploadTileModel(ctx, zone, t, model, onlyWaterSurface, tileExX, tileExY, tileZ, basex, basez, vertexBuffer, textureBuffer);
+			}
+
+			TileOverride waterLayer = ctx.getWaterLayer(tileZ, tileExX, tileExY);
+			if (waterLayer != null) {
+				uploadTilePaint(
+					ctx,
+					zone,
+					t,
+					null,
+					waterLayer,
+					onlyWaterSurface,
+					tileExX, tileExY, tileZ,
+					vertexBuffer,
+					textureBuffer,
+					tilePoint.getX() * 128 - basex, tilePoint.getY() * 128 - basez
+				);
 			}
 		}
 
@@ -947,7 +971,7 @@ public class SceneUploader implements AutoCloseable {
 		final int lx3 = lx;
 		final int lz3 = lz + LOCAL_TILE_SIZE;
 
-		ProceduralGenerator.tileVertexKeys(ctx, tile, vertices, vertexKeys);
+		ProceduralGenerator.tileVertexKeys(ctx, tile, override, vertices, vertexKeys);
 		int swVertexKey = vertexKeys[0];
 		int seVertexKey = vertexKeys[1];
 		int nwVertexKey = vertexKeys[2];

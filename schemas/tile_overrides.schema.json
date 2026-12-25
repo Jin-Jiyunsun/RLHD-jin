@@ -128,6 +128,10 @@
         "type": "integer",
         "description": "Flatten the tile's water to this scene height, where lower values are higher up. The underwater terrain is generated below it as usual, and heightOffset still applies. Useful for forced water on sloped hidden tiles. Defaults to the tile's own height."
       },
+      "waterLayer": {
+        "type": "boolean",
+        "description": "Instead of replacing tiles in the area, draw additional water with underwater terrain at waterHeight, for instance below an overhang. Tiles which are already water are skipped. Requires waterType and waterHeight, and can't be combined with overlayIds or underlayIds. Defaults to false."
+      },
       "replacements": {
         "type": "object",
         "description": "An ordered map of replacement override names and one or more conditions they should apply under.",
